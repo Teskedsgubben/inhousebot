@@ -4,3 +4,7 @@ __pycache__
 *test*
 botvenv
 plot.png
+inhouse.db
+inhouse.db.bak
+*.db-journal
+*.json.tmp
