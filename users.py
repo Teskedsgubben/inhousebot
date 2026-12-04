@@ -1,8 +1,8 @@
 import os
-import csv
 import json
 import datetime
 from emojis import emojis
+from ledger import newGroupId
 
 medals = {
     'herald': '<:Herald:843856608353845269>',
@@ -16,10 +16,11 @@ medals = {
 }
 
 class userTable:
-    def __init__(self, filename: str = None, game_manager = None):
+    def __init__(self, filename: str = None, game_manager = None, ledger = None):
+        '''ledger: a ledger.Ledger. It is the source of truth for points; user['points'] is a cached copy.'''
         self.filename = filename
-        self.transactions_file = 'transactions.csv'
         self.game_manager = game_manager
+        self.ledger = ledger
         if self.filename:
             self.loadFromJson()
         else:
@@ -285,9 +286,10 @@ class userTable:
         user["id"] = discord_id
         user["name"] = str(discord_id) if not name else name
         user["joined"] = str(datetime.datetime.today().date())
+        starting_points = user["points"]
+        user["points"] = 0
         self.user_list.append(user)
-
-        self.writeToJson()
+        self.applyPointChanges([self.ledger.row(discord_id, starting_points, 'signup')])
         return f"Welcome {user['name']}, you are now registered. There's no turning back now..."
         
     def addScore(self, discord_id, score: int):
@@ -302,23 +304,65 @@ class userTable:
         elif score == -1:
             user['stats']['losses'] += 1
     
-    def addPoints(self, discord_id, points):
+    def removeScore(self, discord_id, score: int):
+        '''Undoes addScore. The calibration bonus is recomputed from the games count after the undo,
+        which is exact if this was the user's latest game and approximate for older games.'''
         user = self.getUser(discord_id)
         if not user:
             return
-        user['points'] += points
+        if score == 1 and user['stats']['wins'] > 0:
+            user['stats']['wins'] -= 1
+        elif score == -1 and user['stats']['losses'] > 0:
+            user['stats']['losses'] -= 1
+        w = user['stats']['wins'];   l = user['stats']['losses']
+        mmr_delta = score * (25 + (w+l < 10)*(10-w-l)*25)
+        user['mmr'] = round(user['mmr'] - mmr_delta)
+
+    # ----- Points: every change goes through applyPointChanges -----
+    def applyPointChanges(self, rows: list, write: bool = True):
+        '''Writes ledger rows (one transaction) and then updates the cached user['points'].
+        The ledger is committed first: if the bot dies before users.json is written,
+        syncWithLedger repairs the cache on the next start.'''
+        written = self.ledger.append_many(rows)
+        for row in written:
+            user = self.getUser(row['user_id'])
+            if user:
+                user['points'] += row['delta']
+        if write:
+            self.writeToJson()
+        return written
+
+    def syncWithLedger(self):
+        '''Startup check: the cached user['points'] must equal the ledger sum.
+        Mismatches are logged and the cache is overwritten with the ledger value.'''
+        if self.ledger.count() == 0 and any(u['points'] for u in self.user_list):
+            raise RuntimeError("The points ledger is empty but users have points. Run migrate_ledger.py first.")
+        balances = self.ledger.balances()
+        mismatches = []
+        for user in self.user_list:
+            ledger_points = balances.get(user['id'], 0)
+            if user['points'] != ledger_points:
+                mismatches.append((user['id'], user['name'], user['points'], ledger_points))
+                user['points'] = ledger_points
+        if mismatches:
+            for m in mismatches:
+                print(f"Points cache mismatch for {m[0]} ({m[1]}): users.json had {m[2]}, ledger has {m[3]}. Using ledger.")
+            self.writeToJson()
+        print(f"Points ledger check: {len(self.user_list)} users, {len(mismatches)} mismatches")
+        return mismatches
 
     def tipUser(self, source_user, target_user, tip_value):
         if not self.isUser(source_user) or not self.isUser(target_user):
             return f"Couldn't locate users for tipping"
-        
+
         if tip_value > -10+self.getPointsBalance(source_user, include_bets=True):
             return f"You're trying to tip more than you can afford, you can't tip below 10 points..."
-        
-        self.addPoints(source_user, -tip_value)
-        self.addPoints(target_user, tip_value)
-        self.writeTransaction(source_user, 'tip', target_user, tip_value)
-        self.writeToJson()
+
+        group_id = newGroupId('tip')
+        self.applyPointChanges([
+            self.ledger.row(source_user, -tip_value, 'tip_sent', ref=target_user, group_id=group_id),
+            self.ledger.row(target_user, tip_value, 'tip_received', ref=source_user, group_id=group_id),
+        ])
         return f"**{self.getName(source_user)}** tipped **{self.getName(target_user)}** with **{tip_value}** points!"
 
 
@@ -359,38 +403,12 @@ class userTable:
             return f"You're too poor for this perk, you need another {perk['cost'] - self.getPointsBalance(discord_id,include_bets=True)} points to unlock {perk_name.capitalize()}."
         
         if perk_name in user['perks']:
-            return f"{user.getName()} already has {perk_name.capitalize()}."
-        
-        user['perks'].append(perk_name.lower())
-        self.addPoints(discord_id, -perk['cost'])
-        self.writeTransaction(user['id'], 'perk', perk_name, perk['cost'])
+            return f"{self.getName(discord_id)} already has {perk_name.capitalize()}."
+
+        self.applyPointChanges([self.ledger.row(discord_id, -perk['cost'], 'perk_purchase', ref=perk_name)], write=False)
+        user['perks'].append(perk_name)
         self.writeToJson()
         return f"{self.getName(discord_id)} successfully unlocked the {perk_name.capitalize()} perk!"
-
-    def writeTransaction(self, discord_id, item_type, item_spec, cost, date_time:datetime.datetime = datetime.datetime.now()):
-        '''Writes a transaction to file
-        discord_id = discord_id of buyer
-        item_type = perk, tip etc
-        item_spec = specific perk name, target player etc
-        cost = points spent by buyer
-        date_time = optional, uses datetime.datetime.now() if not specified'''
-        
-        if not os.path.isfile(self.transactions_file):
-            fp = open(self.transactions_file, 'w+')
-            fp.write('user,item_type,item_spec,cost,date_time\n')
-        else:
-            fp = open(self.transactions_file, 'a+')
-        fp.write(','.join([str(discord_id), str(item_type), str(item_spec), str(cost), str(date_time)])+'\n')
-        fp.close()
-
-    def readTransactions(self):
-        if os.path.isfile(self.transactions_file):
-            with open(self.transactions_file,'r') as input:
-                reader = csv.DictReader(input)
-                transactions = [row for row in reader]
-        else:
-            transactions = []
-        return transactions
 
     def setName(self, discord_id, name: str):
         user = self.getUser(discord_id)

@@ -7,6 +7,7 @@ from users import userTable
 from games import gameManager
 from discord.ext import commands
 from emojis import emojis
+from ledger import Ledger
 import plotter
 
 path = '/home/felix/inhousebot/'
@@ -20,8 +21,10 @@ with open(path+"config.json") as infile:
 
 intent = discord.Intents.all()
 bot = commands.Bot(command_prefix='/', intents=intent)
-users = userTable(path+"users.json")
+ledger = Ledger(path+"inhouse.db")
+users = userTable(path+"users.json", ledger=ledger)
 games = gameManager(path+"games.json", users=users)
+users.syncWithLedger()
 
 async def verifyCorrectChannel(message_channel, channel=channels["Commands"], user=None):
     if message_channel.id != channel:
@@ -409,8 +412,8 @@ async def displayPointsGraph(ctx: commands.Context):
         if type(other_players) == list:
             other_players = filter(lambda user: user is not None, [users.getUserFromName(p) for p in other_players])
             players += [p['id'] for p in other_players]
-    plotter.createPointsGraph(games, users, players)
-    await ctx.channel.send(file=discord.File('plot.png'))
+    plotter.createPointsGraph(users, players, path+'plot.png')
+    await ctx.channel.send(file=discord.File(path+'plot.png'))
 
 @bot.command(name='scoreboard')
 async def displayScoreboard(ctx: commands.Context):
@@ -652,15 +655,19 @@ async def changeWinner(ctx: commands.Context):
         return
 
 
-    if not games.getGame(game_id):
-        await ctx.message.channel.send(f"No game with id {game_id} found")
+    if not games.getGame(game_id) or games.getGame(game_id) == games.getGame():
+        await ctx.message.channel.send(f"No finished game with id {game_id} found")
+        return
+    if games.getGame(game_id)['winner'] == winner.capitalize():
+        await ctx.message.channel.send(f"Game {game_id} already has winner {winner.capitalize()}")
         return
 
+    game_text = games.changeWinner(game_id, winner)
     await ctx.message.channel.send(f"Game {game_id} set winner to: {winner.capitalize()}")
 
     game_message_id = games.getGameMessageId(game_id)
     game_message = await bot.get_channel(channels['Games']).fetch_message(game_message_id)
-    await game_message.edit(content=games.setWinner(winner, game_id))
+    await game_message.edit(content=game_text)
     await updateLeaderboardChannel()
 
 
