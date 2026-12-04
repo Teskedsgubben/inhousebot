@@ -26,6 +26,8 @@ class userTable:
             self.user_list = []
 
     def loadFromJson(self):
+        # Only a missing file means 'start empty'. A corrupt file must stop the bot,
+        # otherwise the next write would replace the real data with an empty list.
         try:
             with open(self.filename) as input:
                 self.user_list = json.load(input)
@@ -36,16 +38,19 @@ class userTable:
                         user.update({'perks': []})
                     elif type(user['perks']) == dict:
                         user['perks'] = list(user['perks'].keys())
-        except:
+        except FileNotFoundError:
             self.user_list = []
             print(f"No user json found at: {self.filename}")
     
     def writeToJson(self):
+        # Write to a temp file and swap it in, so a crash mid-write never leaves a truncated file
         try:
-            with open(self.filename, 'w') as output:
+            tmp = self.filename + '.tmp'
+            with open(tmp, 'w') as output:
                 json.dump(self.user_list, output)
-        except:
-            print(f"Failed to write json to: {self.filename}")
+            os.replace(tmp, self.filename)
+        except Exception as e:
+            print(f"Failed to write json to: {self.filename} ({e})")
 
     def getBlankUser(self):
         return {

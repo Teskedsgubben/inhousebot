@@ -1,3 +1,4 @@
+import os
 import json
 import random
 import datetime
@@ -36,20 +37,25 @@ class gameManager:
         #     self.indicator = None
     
     def loadFromJson(self):
+        # Only a missing file means 'start empty'. A corrupt file must stop the bot,
+        # otherwise the next write would replace the real data with an empty list.
         try:
             with open(self.filename) as input:
                 self.game_list = json.load(input)
             # for game in self.game_list:
-        except:
+        except FileNotFoundError:
             self.game_list = []
             print(f"No game json found at: {self.filename}")
     
     def writeToJson(self):
+        # Write to a temp file and swap it in, so a crash mid-write never leaves a truncated file
         try:
-            with open(self.filename, 'w') as output:
+            tmp = self.filename + '.tmp'
+            with open(tmp, 'w') as output:
                 json.dump(self.game_list, output)
-        except:
-            print(f"Failed to write json to: {self.filename}")
+            os.replace(tmp, self.filename)
+        except Exception as e:
+            print(f"Failed to write json to: {self.filename} ({e})")
 
     def getBlankGame(self):
         return {
