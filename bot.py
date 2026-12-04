@@ -129,6 +129,9 @@ async def makeMatch(ctx: commands.Context):
     if ctx.message.channel.id not in [channels["Games"], channels["Commands"]]:
         await ctx.message.channel.send("This command only works in the #commands and #games channels")
         return
+    if users.isBanned(ctx.message.author.id, 'game_mgmt'):
+        await ctx.message.channel.send(f"Woops, {users.getName(ctx.message.author.id)} is apparently banned from using this command, that's embarrassing... I wonder what the did to deserve that?")
+        return
     delete_delay = 12        
     if ctx.message.channel.id == channels["Games"]:
         ctx.message.delete(delay=delete_delay)
@@ -250,6 +253,9 @@ async def placeBet(ctx: commands.Context):
 async def setWinner(ctx: commands.Context):
     if not await verifyCorrectChannel(ctx.message.channel, user=ctx.message.author.id):
         return
+    if users.isBanned(ctx.message.author.id, 'game_mgmt'):
+        await ctx.message.channel.send(f"Woops, {users.getName(ctx.message.author.id)} is apparently banned from using this command, that's embarrassing... I wonder what the did to deserve that?")
+        return
     if not games.getGame():
         await ctx.message.channel.send("No active game found")
         return
@@ -329,9 +335,9 @@ async def on_reaction_add(reaction: discord.Reaction, user: discord.member.Membe
             return
         game_message = games.getMessagePtr()
         await game_message.edit(content=games.showGame())
-        # Add check to see if user is connected, triggers errors in the lgo otherwise.
-        # await user.voice.
-        await user.move_to(bot.get_channel(channels[team]))
+        # Check if user is voice connected, triggers a bunch of errors otherwise
+        if user.voice is not None:
+            await user.move_to(bot.get_channel(channels[team]))
     else:
         if user.id not in games.getPlayersByMessageId(reaction.message.id):
             await reaction.remove(user)
@@ -458,6 +464,35 @@ async def addPerk(ctx: commands.Context):
         await ctx.message.channel.send(users.addPerk(ctx.message.author.id,args[1].lower()))
 
 ### ADMIN COMMANDS ###
+@bot.command(name='banuser')
+async def banUser(ctx: commands.Context):
+    if ctx.message.author.id not in config['admins'].values():
+        await ctx.message.channel.send("The banuser command can only be used by admins, respect authority")
+        return
+    args = ctx.message.content.split(' ')
+    if len(args) < 3:
+        await ctx.message.channel.send(f"Usage /ban type discord_id")
+        return
+    if not args[2].isnumeric():
+        await ctx.message.channel.send(f"Usage /ban type discord_id")
+        return
+    await ctx.message.channel.send(users.banUser(int(args[2]), args[1]))
+
+@bot.command(name='unbanuser')
+async def banUser(ctx: commands.Context):
+    if ctx.message.author.id not in config['admins'].values():
+        await ctx.message.channel.send("The unbanuser command can only be used by admins, respect authority")
+        return
+    args = ctx.message.content.split(' ')
+    if len(args) < 3:
+        await ctx.message.channel.send(f"Usage /unban type discord_id")
+        return
+    if not args[2].isnumeric():
+        await ctx.message.channel.send(f"Usage /unban type discord_id")
+        return
+    await ctx.message.channel.send(users.banUser(int(args[2]), args[1], remove=True))
+
+
 banished_users=[]
 @bot.command(name='banish')
 async def banishUser(ctx: commands.Context):

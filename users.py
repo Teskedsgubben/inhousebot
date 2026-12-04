@@ -234,6 +234,42 @@ class userTable:
         
         return round((user['points']-min_p)/(max_p-min_p),4)
     
+    def banUser(self, discord_id, ban_type: str, remove: bool = False):
+        user = self.getUser(discord_id)
+        if not user:
+            return f"Invalid user {discord_id}"
+        ban_type =  ban_type.lower()
+        ban_types = ["game_mgmt"]#,"commands","complete"]
+        if ban_type not in ban_types:
+            return f"Ban type {ban_type} is not in {ban_types}"
+        
+        if 'bans' not in user.keys():
+            user.update({'bans': []})
+        if remove:
+            if ban_type in user['bans']:
+                user['bans'].remove(ban_type)
+                self.writeToJson()
+                return f"Ban of type *{ban_type}* removed from user {discord_id} ({self.getName(discord_id)})"
+            else:
+                return f"User {discord_id} ({self.getName(discord_id)}) has no ban of type *{ban_type}*?"
+        else:
+            if ban_type in user['bans']:
+                return f"User {discord_id} ({self.getName(discord_id)}) already has a ban of type *{ban_type}*?"
+            else:
+                user['bans'].append(ban_type)
+                self.writeToJson()
+                return f"Ban of type *{ban_type}* added to user {discord_id} ({self.getName(discord_id)})"
+
+    def isBanned(self, discord_id, ban_type: str):
+        user = self.getUser(discord_id)
+        if not user:
+            return False
+        if 'bans' not in user.keys():
+            return False
+        return ban_type in user['bans']
+        
+
+
 
     # Adders, Setters and Removers
     def addUser(self, discord_id, name = None):

@@ -115,7 +115,7 @@ class gameManager:
         return self.showGame()
 
     def getGame(self, game_id: int = None):
-        if not game_id or self.current_game['id'] == game_id:
+        if not game_id or (self.current_game is not None and self.current_game['id'] == game_id):
             return self.current_game
         else:
             game = [game for game in self.game_list if game["id"] == game_id]
@@ -184,7 +184,7 @@ class gameManager:
         created = datetime.datetime.strptime(game['created'], date_format)
         now = datetime.datetime.now()
         minutes_since_creation = (now-created).total_seconds()/60
-        if minutes_since_creation > 21:
+        if minutes_since_creation > 16:
             return "Bets for this game have closed"
         random_team = False
         if team.lower() == 'random':
@@ -398,7 +398,7 @@ class gameManager:
                 payout = -balance + 10
         return round(payout)
 
-    def setWinner(self, winning_team: str, game_id: int = None, comment: str = None):
+    def setWinner(self, winning_team: str, game_id: int = None, comment: str = ''):
         game = self.getGame(game_id)
         if not game:
             return "Can't set winner. No ongoing game or invalid Game ID."
@@ -406,6 +406,7 @@ class gameManager:
             return f"{winning_team} isn't a valid winner ffs, use either Radiant, Dire or None"
         if game['winner'] in ['radiant','dire']:
             return f"Game {game['id']} already has winner {game['winner']}, reverting is not implemented yet"
+        # TODO game 220 vann Dire, inte Radiant
         game['odds'] = self.getGameOdds(game_id)
         game['winner'] = winning_team.capitalize()
         game.update({'comment': comment.capitalize()})
@@ -427,3 +428,33 @@ class gameManager:
     
     def changeWinner(self, winning_team: str):
         return
+    
+    
+    # def getStreaks(self, discord_id: int):
+    #     records = {
+    #         'games_won': 0,
+    #         'games_lost': 0,
+    #         'bets_won': 0,
+    #         'bets_lost': 0,
+    #         'biggest_bet_won': 0,
+    #         'biggest_bet_lost': 0,
+    #     }
+    #     current = dict(records)
+    #     key = ''
+    #     for game in self.getCompletedGames():
+    #         for team, players in game['teams'].items():
+    #             if discord_id in players:
+    #                 old_key = key
+    #                 key = 'games_won' if game['winner'] == team else 'games_lost'
+    #                 if old_key != key:
+    #                     records[key] = max(current[key], records[key])
+    #                     current[key] = 1
+    #                 else:
+    #                     current[key] += 1
+    #                 continue
+    #         mixed_bet = False
+    #         player_bets = [b for b in game['bets'] if b['user'] == discord_id]
+    #         for i, bet in enumerate(player_bets):
+    #             if bet['bet_team'] != player_bets[0]['bet_team']:
+    #                 mixed_bet = True
+                
