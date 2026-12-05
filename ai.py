@@ -1,0 +1,292 @@
+'''/ai support: turns an admin's free-text request into bot actions using Gemini function calling.
+
+Gemini only picks actions from TOOLS and fills in their arguments. Player names are matched locally
+against users.json, so only the admin's text (and the tool list) is sent to Google.
+Planning here is pure Python with no Discord code; bot.py executes the resulting Actions.
+'''
+import os
+import difflib
+import aiohttp
+
+DEFAULT_MODEL = 'gemini-3.8-flash'
+API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
+TEAMS = ['radiant', 'dire']
+
+
+class AiError(Exception):
+    pass
+
+
+def loadEnv(filename: str):
+    '''Minimal .env reader: KEY=VALUE lines, # comments, optional quotes. Environment variables win.'''
+    env = {}
+    if os.path.isfile(filename):
+        with open(filename) as infile:
+            for line in infile:
+                line = line.strip()
+                if not line or line.startswith('#') or '=' not in line:
+                    continue
+                key, value = line.split('=', 1)
+                env[key.strip()] = value.strip().strip('"').strip("'")
+    for key in ('GEMINI_API_KEY', 'GEMINI_MODEL'):
+        if os.environ.get(key):
+            env[key] = os.environ[key]
+    return env
+
+
+# ----- Tools offered to Gemini -----
+def _players(desc="Player names exactly as the admin wrote them"):
+    return {'type': 'array', 'items': {'type': 'string'}, 'description': desc}
+
+_team = {'type': 'string', 'enum': TEAMS, 'description': 'Team'}
+_game_id = {'type': 'integer', 'description': 'Game ID. Leave out to mean the current active game.'}
+
+TOOLS = [
+    {'name': 'create_game', 'description': 'Start a new game (fails if one is already active).',
+     'parameters': {'type': 'object', 'properties': {'name': {'type': 'string', 'description': 'Optional game name'}}}},
+    {'name': 'add_players', 'description': 'Add players to a team in the current game, or in a finished game by ID.',
+     'parameters': {'type': 'object', 'properties': {'players': _players(), 'team': _team, 'game_id': _game_id},
+                    'required': ['players', 'team']}},
+    {'name': 'remove_players', 'description': 'Remove players from the current active game.',
+     'parameters': {'type': 'object', 'properties': {'players': _players()}, 'required': ['players']}},
+    {'name': 'move_players', 'description': 'Move players who are already in the current game to the other/given team.',
+     'parameters': {'type': 'object', 'properties': {'players': _players(), 'team': _team}, 'required': ['players', 'team']}},
+    {'name': 'set_winner', 'description': 'End the current active game with a winner. "none" ends it without a result.',
+     'parameters': {'type': 'object', 'properties': {
+         'team': {'type': 'string', 'enum': TEAMS + ['none'], 'description': 'Winning team, or none'},
+         'comment': {'type': 'string', 'description': 'Optional comment shown on the game'}}, 'required': ['team']}},
+    {'name': 'change_winner', 'description': 'Change the winner of an already finished game.',
+     'parameters': {'type': 'object', 'properties': {
+         'game_id': {'type': 'integer', 'description': 'Game ID'},
+         'team': {'type': 'string', 'enum': TEAMS + ['none'], 'description': 'New winner'}}, 'required': ['game_id', 'team']}},
+    {'name': 'ban_players', 'description': 'Ban players from creating games and setting winners.',
+     'parameters': {'type': 'object', 'properties': {'players': _players()}, 'required': ['players']}},
+    {'name': 'unban_players', 'description': 'Lift the ban on creating games and setting winners.',
+     'parameters': {'type': 'object', 'properties': {'players': _players()}, 'required': ['players']}},
+    {'name': 'move_everyone_to_lobby', 'description': 'Move everyone in the Radiant and Dire voice channels to the Lobby.'},
+    {'name': 'show_game', 'description': 'Show a game: teams, bets, odds, winner.',
+     'parameters': {'type': 'object', 'properties': {'game_id': _game_id}}},
+    {'name': 'show_player', 'description': "Show a player's points, MMR, record and perks.",
+     'parameters': {'type': 'object', 'properties': {'player': {'type': 'string', 'description': 'Player name as written'}},
+                    'required': ['player']}},
+    {'name': 'show_leaderboard', 'description': 'Show the full points leaderboard.'},
+]
+
+SYSTEM_PROMPT = '''You operate the admin commands of a Discord bot that runs Dota 2 inhouse games (5v5, teams Radiant and Dire).
+Translate the admin's request into calls to the provided functions, in the order they should happen.
+Rules:
+- Pass player names exactly as the admin wrote them. Never invent names, IDs or game IDs.
+- If no game ID is mentioned, leave game_id out; it then means the current active game.
+- If the request is unclear, unsupported, or not about these functions, do not call anything and
+  reply with one short sentence saying what you can do.
+The admin may write in English or Swedish.'''
+
+
+async def askGemini(text: str, api_key: str, model: str = DEFAULT_MODEL, timeout: int = 30):
+    '''Returns (calls, reply_text). calls is a list of {"name": str, "args": dict}.'''
+    body = {
+        'systemInstruction': {'parts': [{'text': SYSTEM_PROMPT}]},
+        'contents': [{'role': 'user', 'parts': [{'text': text}]}],
+        'tools': [{'functionDeclarations': TOOLS}],
+        'toolConfig': {'functionCallingConfig': {'mode': 'AUTO'}},
+    }
+    headers = {'x-goog-api-key': api_key, 'Content-Type': 'application/json'}
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
+            async with session.post(API_URL.format(model=model), json=body, headers=headers) as response:
+                data = await response.json(content_type=None)
+                if response.status != 200:
+                    message = (data or {}).get('error', {}).get('message', '') if isinstance(data, dict) else ''
+                    raise AiError(f"Gemini API error {response.status}: {message[:300]}")
+    except aiohttp.ClientError as e:
+        raise AiError(f"Could not reach Gemini: {e}")
+    except TimeoutError:
+        raise AiError("Gemini did not answer in time")
+    return parseResponse(data)
+
+
+def parseResponse(data: dict):
+    candidates = data.get('candidates') or []
+    if not candidates:
+        reason = data.get('promptFeedback', {}).get('blockReason')
+        raise AiError(f"Gemini returned no answer{f' (blocked: {reason})' if reason else ''}")
+    calls, texts = [], []
+    for part in candidates[0].get('content', {}).get('parts', []):
+        if 'functionCall' in part:
+            calls.append({'name': part['functionCall'].get('name'), 'args': part['functionCall'].get('args') or {}})
+        elif part.get('text') and not part.get('thought'):
+            texts.append(part['text'])
+    return calls, '\n'.join(texts).strip()
+
+
+# ----- Planning: validate calls and resolve names before anything runs -----
+class Action:
+    def __init__(self, kind: str, description: str, mutating: bool, **params):
+        self.kind = kind
+        self.description = description
+        self.mutating = mutating
+        self.params = params
+
+
+class PlanError(Exception):
+    pass
+
+
+def resolvePlayer(users, query: str):
+    '''Finds one registered user by name: exact, then prefix, then substring, then close spelling
+    (all case-insensitive). A Discord ID also works. Raises PlanError if none or several match.'''
+    q = str(query).strip()
+    if q.isdigit() and users.isUser(int(q)):
+        return users.getUser(int(q))
+    ql = q.lower()
+    for test in (lambda n: n == ql, lambda n: n.startswith(ql), lambda n: ql in n):
+        found = [u for u in users.user_list if test(u['name'].lower())]
+        if len(found) == 1:
+            return found[0]
+        if len(found) > 1:
+            raise PlanError(f"\"{q}\" matches several players: {', '.join(u['name'] for u in found[:6])}")
+    # Typos: compare with the whole name, and with the start of the name (so "alirk" finds "alrik21")
+    def similar(a, b):
+        return difflib.SequenceMatcher(None, a, b).ratio()
+    close = [u for u in users.user_list
+             if max(similar(ql, u['name'].lower()), similar(ql, u['name'].lower()[:len(ql)])) >= 0.75]
+    if len(close) == 1:
+        return close[0]
+    if close:
+        raise PlanError(f"\"{q}\" is close to several players: {', '.join(u['name'] for u in close[:6])}")
+    raise PlanError(f"No player found matching \"{q}\"")
+
+
+def _who(user):
+    return f"**{user['name']}** ({user['id']})"
+
+
+def _game(games, game_id, state):
+    if game_id is None and state.get('new_game'):
+        # A create_game earlier in the same request: later steps refer to that (still empty) game
+        return {'id': None, 'teams': {'radiant': [], 'dire': []}, 'winner': None}
+    game = games.getGame(int(game_id)) if game_id is not None else games.getGame()
+    if not game:
+        raise PlanError(f"No game with ID {game_id}" if game_id is not None else "There is no active game")
+    return game
+
+
+def _label(game):
+    return f"game {game['id']}" if game['id'] is not None else "the new game"
+
+
+def _resolveAll(users, names):
+    if not names:
+        raise PlanError("No players given")
+    players, errors = [], []
+    for name in names:
+        try:
+            players.append(resolvePlayer(users, name))
+        except PlanError as e:
+            errors.append(str(e))
+    if errors:
+        raise PlanError('; '.join(errors))
+    return players
+
+
+def planActions(calls: list, games, users):
+    '''Turns Gemini's function calls into Actions. Returns (actions, errors); if errors is non-empty,
+    nothing should be run. Checks are made against the current state, before anything changes.'''
+    actions, errors = [], []
+    state = {'new_game': False}
+    for call in calls:
+        try:
+            actions.append(_planOne(call['name'], call['args'], games, users, state))
+        except PlanError as e:
+            errors.append(f"{call['name']}: {e}")
+        except (KeyError, ValueError, TypeError) as e:
+            errors.append(f"{call['name']}: invalid arguments ({e})")
+    return actions, errors
+
+
+def _planOne(name, args, games, users, state):
+    if name == 'create_game':
+        if games.getGame() or state['new_game']:
+            raise PlanError(f"A game is already active: {games.getGameNameAndId()}")
+        state['new_game'] = True
+        game_name = (args.get('name') or '').strip() or None
+        return Action(name, f"Create a new game{f' named **{game_name}**' if game_name else ''}", True, name=game_name)
+
+    if name == 'add_players':
+        team = args['team'].lower()
+        if team not in TEAMS:
+            raise PlanError(f"Invalid team {team}")
+        game = _game(games, args.get('game_id'), state)
+        players = _resolveAll(users, args['players'])
+        in_game = set(game['teams']['radiant'] + game['teams']['dire'])
+        already = [p['name'] for p in players if p['id'] in in_game]
+        if already:
+            raise PlanError(f"Already in {_label(game)}: {', '.join(already)}")
+        if len(game['teams'][team]) + len(players) > 5:
+            raise PlanError(f"{team.capitalize()} has {len(game['teams'][team])}/5 players, can't add {len(players)} more")
+        return Action(name, f"Add {', '.join(_who(p) for p in players)} to **{team.capitalize()}** in {_label(game)}",
+                      True, game_id=game['id'], team=team, player_ids=[p['id'] for p in players])
+
+    if name in ('remove_players', 'move_players'):
+        game = _game(games, None, state)
+        players = _resolveAll(users, args['players'])
+        missing = [p['name'] for p in players if not games.getPlayerTeam(p['id'])]
+        if missing:
+            raise PlanError(f"Not in the current game: {', '.join(missing)}")
+        if name == 'remove_players':
+            return Action(name, f"Remove {', '.join(_who(p) for p in players)} from {_label(game)}",
+                          True, game_id=game['id'], player_ids=[p['id'] for p in players])
+        team = args['team'].lower()
+        if team not in TEAMS:
+            raise PlanError(f"Invalid team {team}")
+        movers = [p for p in players if games.getPlayerTeam(p['id']).lower() != team]
+        if not movers:
+            raise PlanError(f"Already on {team.capitalize()}: {', '.join(p['name'] for p in players)}")
+        if len(game['teams'][team]) + len(movers) > 5:
+            raise PlanError(f"{team.capitalize()} has {len(game['teams'][team])}/5 players, can't move {len(movers)} more")
+        return Action(name, f"Move {', '.join(_who(p) for p in movers)} to **{team.capitalize()}** in {_label(game)}",
+                      True, game_id=game['id'], team=team, player_ids=[p['id'] for p in movers])
+
+    if name == 'set_winner':
+        team = args['team'].lower()
+        if team not in TEAMS + ['none']:
+            raise PlanError(f"Invalid winner {team}")
+        game = _game(games, None, state)
+        comment = (args.get('comment') or '').strip()
+        return Action(name, f"End {_label(game)} with winner **{team.capitalize()}**"
+                            f"{f' (comment: *{comment}*)' if comment else ''}, and move everyone to Lobby",
+                      True, team=team, comment=comment)
+
+    if name == 'change_winner':
+        team = args['team'].lower()
+        if team not in TEAMS + ['none']:
+            raise PlanError(f"Invalid winner {team}")
+        game = _game(games, args['game_id'], state)
+        if game == games.getGame():
+            raise PlanError(f"Game {game['id']} is still active, use set_winner")
+        if (game['winner'] or '').lower() == team:
+            raise PlanError(f"Game {game['id']} already has winner {game['winner']}")
+        return Action(name, f"Change winner of game {game['id']} from **{game['winner']}** to **{team.capitalize()}**",
+                      True, game_id=game['id'], team=team)
+
+    if name in ('ban_players', 'unban_players'):
+        players = _resolveAll(users, args['players'])
+        verb = 'Ban' if name == 'ban_players' else 'Unban'
+        return Action(name, f"{verb} {', '.join(_who(p) for p in players)} (game management)",
+                      True, player_ids=[p['id'] for p in players])
+
+    if name == 'move_everyone_to_lobby':
+        return Action(name, "Move everyone in Radiant and Dire voice to Lobby", True)
+
+    if name == 'show_game':
+        game = _game(games, args.get('game_id'), state)
+        return Action(name, f"Show {_label(game)}", False, game_id=game['id'])
+
+    if name == 'show_player':
+        player = resolvePlayer(users, args['player'])
+        return Action(name, f"Show {_who(player)}", False, player_id=player['id'])
+
+    if name == 'show_leaderboard':
+        return Action(name, "Show the leaderboard", False)
+
+    raise PlanError("Unknown action")

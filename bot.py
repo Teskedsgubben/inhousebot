@@ -7,7 +7,9 @@ from users import userTable
 from games import gameManager
 from discord.ext import commands
 from emojis import emojis
+from ledger import Ledger
 import plotter
+import ai
 
 path = '/home/felix/inhousebot/'
 
@@ -20,8 +22,11 @@ with open(path+"config.json") as infile:
 
 intent = discord.Intents.all()
 bot = commands.Bot(command_prefix='/', intents=intent)
-users = userTable(path+"users.json")
+ledger = Ledger(path+"inhouse.db")
+users = userTable(path+"users.json", ledger=ledger)
 games = gameManager(path+"games.json", users=users)
+users.syncWithLedger()
+ai_env = ai.loadEnv(path+'.env')
 
 async def verifyCorrectChannel(message_channel, channel=channels["Commands"], user=None):
     if message_channel.id != channel:
@@ -80,10 +85,14 @@ async def rollNumber(ctx: commands.Context):
 async def moveToLobby(ctx: commands.Context):
     if not await verifyCorrectChannel(ctx.message.channel):
         return
+    extra_channel = ctx.author.voice.channel.id if ctx.author.voice else None
+    await moveEveryoneToLobby(extra_channel)
+
+async def moveEveryoneToLobby(extra_channel_id=None):
     channel = bot.get_channel(channels["Commands"])
     await channel.send('Moving dogs to Lobby...')
-    
-    move_channels = list({channels["Radiant"],channels["Dire"],ctx.author.voice.channel.id})
+
+    move_channels = list({channels["Radiant"], channels["Dire"]} | ({extra_channel_id} if extra_channel_id else set()))
     if channels["Lobby"] in move_channels:
         move_channels.remove(channels["Lobby"])
     for _ in range(3):
@@ -144,7 +153,6 @@ async def makeMatch(ctx: commands.Context):
             await ctx.message.channel.send(error_text)
         return
 
-    channel = bot.get_channel(channels["Games"])
     args = ctx.message.content.split(' ')
     if len(args) > 1:
         name = ' '.join(args[1:])
@@ -152,22 +160,36 @@ async def makeMatch(ctx: commands.Context):
         name = users.getName(ctx.message.author.id)
         if name:
             name += "'s game"
-    game = games.startNewGame(name)
-    if game:
+    if await postNewGame(name):
         if ctx.message.channel.id != channels["Games"]:
             await ctx.message.channel.send(f"{users.getName(ctx.message.author.id)} created {games.getGameNameAndId()} in #games...")
-        game_message = await channel.send(game)
-        games.setMessagePtr(game_message)
-        await game_message.add_reaction(bot.get_emoji(emojis.getEmojiId("creep_radiant")))
-        await game_message.add_reaction(bot.get_emoji(emojis.getEmojiId("creep_dire")))
-        await game_message.add_reaction(bot.get_emoji(emojis.getEmojiId("observer")))
-        # await moveToLobby(ctx)
     else:
         error_text = f"A game is already in progress: {games.getGameNameAndId()}"
         if ctx.message.channel.id == channels["Games"]:
             await ctx.message.channel.send(error_text, delete_after=delete_delay)
         else:
             await ctx.message.channel.send(error_text)
+
+async def postNewGame(name):
+    '''Starts a game and posts its message with the team reactions. Returns False if a game is already active.'''
+    game = games.startNewGame(name)
+    if not game:
+        return False
+    game_message = await bot.get_channel(channels["Games"]).send(game)
+    games.setMessagePtr(game_message)
+    await game_message.add_reaction(bot.get_emoji(emojis.getEmojiId("creep_radiant")))
+    await game_message.add_reaction(bot.get_emoji(emojis.getEmojiId("creep_dire")))
+    await game_message.add_reaction(bot.get_emoji(emojis.getEmojiId("observer")))
+    return True
+
+async def refreshGameMessage(game_id=None):
+    '''Re-renders a game's message in #games. game_id None means the current game.'''
+    if game_id is None or games.getGame(game_id) == games.getGame():
+        if games.getMessagePtr():
+            await games.getMessagePtr().edit(content=games.showGame())
+        return
+    game_message = await bot.get_channel(channels['Games']).fetch_message(games.getGameMessageId(game_id))
+    await game_message.edit(content=games.showGame(game_id))
 
 
 @bot.command(name='tip')
@@ -270,9 +292,13 @@ async def setWinner(ctx: commands.Context):
     comment = ' '.join(args[2:])
 
     await ctx.message.channel.send(f"Game ended with winner: {winner.capitalize()}")
+    extra_channel = ctx.author.voice.channel.id if ctx.author.voice else None
+    await finishCurrentGame(winner, comment, extra_channel)
+
+async def finishCurrentGame(winner, comment='', extra_channel_id=None):
     game_message = games.getMessagePtr()
     await game_message.edit(content=games.setWinner(winner, comment=comment))
-    await moveToLobby(ctx)
+    await moveEveryoneToLobby(extra_channel_id)
     await updateLeaderboardChannel()
 
 async def updateLeaderboardChannel():
@@ -409,8 +435,8 @@ async def displayPointsGraph(ctx: commands.Context):
         if type(other_players) == list:
             other_players = filter(lambda user: user is not None, [users.getUserFromName(p) for p in other_players])
             players += [p['id'] for p in other_players]
-    plotter.createPointsGraph(games, users, players)
-    await ctx.channel.send(file=discord.File('plot.png'))
+    plotter.createPointsGraph(users, players, path+'plot.png')
+    await ctx.channel.send(file=discord.File(path+'plot.png'))
 
 @bot.command(name='scoreboard')
 async def displayScoreboard(ctx: commands.Context):
@@ -652,15 +678,19 @@ async def changeWinner(ctx: commands.Context):
         return
 
 
-    if not games.getGame(game_id):
-        await ctx.message.channel.send(f"No game with id {game_id} found")
+    if not games.getGame(game_id) or games.getGame(game_id) == games.getGame():
+        await ctx.message.channel.send(f"No finished game with id {game_id} found")
+        return
+    if games.getGame(game_id)['winner'] == winner.capitalize():
+        await ctx.message.channel.send(f"Game {game_id} already has winner {winner.capitalize()}")
         return
 
+    game_text = games.changeWinner(game_id, winner)
     await ctx.message.channel.send(f"Game {game_id} set winner to: {winner.capitalize()}")
 
     game_message_id = games.getGameMessageId(game_id)
     game_message = await bot.get_channel(channels['Games']).fetch_message(game_message_id)
-    await game_message.edit(content=games.setWinner(winner, game_id))
+    await game_message.edit(content=game_text)
     await updateLeaderboardChannel()
 
 
@@ -693,6 +723,135 @@ async def updateGameMessage(ctx: commands.Context):
     game_message = await bot.get_channel(channels['Games']).fetch_message(game_message_id)
     await game_message.edit(content=games.showGame(game_id))
     # await updateLeaderboardChannel()
+
+
+### AI COMMAND ###
+CONFIRM, CANCEL = '✅', '❌'
+
+@bot.command(name='ai')
+async def aiCommand(ctx: commands.Context):
+    '''Admin only. Free-text request -> Gemini picks actions -> admin confirms with a reaction -> bot runs them.'''
+    if not await verifyCorrectChannel(ctx.message.channel):
+        return
+    if ctx.message.author.id not in config['admins'].values():
+        await ctx.message.channel.send("The ai command can only be used by admins")
+        return
+    text = ctx.message.content[len(ctx.prefix + ctx.invoked_with):].strip()
+    if not text:
+        await ctx.message.channel.send("Usage: `/ai what you want done`, e.g. `/ai add alrik and eddie to radiant`")
+        return
+    api_key = ai_env.get('GEMINI_API_KEY')
+    if not api_key:
+        await ctx.message.channel.send("No GEMINI_API_KEY found in .env")
+        return
+
+    try:
+        async with ctx.typing():
+            calls, reply = await ai.askGemini(text, api_key, ai_env.get('GEMINI_MODEL', ai.DEFAULT_MODEL))
+    except ai.AiError as e:
+        await ctx.message.channel.send(str(e))
+        return
+    if not calls:
+        await ctx.message.channel.send(reply or "Sorry, I didn't understand that.")
+        return
+
+    actions, errors = ai.planActions(calls, games, users)
+    if errors:
+        await ctx.message.channel.send("Nothing was done:\n" + '\n'.join(f"- {e}" for e in errors))
+        return
+
+    if any(a.mutating for a in actions):
+        plan = '\n'.join(f"{i+1}. {a.description}" for i, a in enumerate(actions))
+        prompt = await ctx.message.channel.send(f"I will:\n{plan}\nReact {CONFIRM} to run or {CANCEL} to cancel (60 s).")
+        await prompt.add_reaction(CONFIRM)
+        await prompt.add_reaction(CANCEL)
+        try:
+            reaction, _ = await bot.wait_for('reaction_add', timeout=60, check=lambda r, u:
+                r.message.id == prompt.id and u.id == ctx.message.author.id and str(r.emoji) in (CONFIRM, CANCEL))
+        except asyncio.TimeoutError:
+            await ctx.message.channel.send("No confirmation, nothing was done.")
+            return
+        if str(reaction.emoji) == CANCEL:
+            await ctx.message.channel.send("Cancelled, nothing was done.")
+            return
+
+    for action in actions:
+        try:
+            result = await runAiAction(ctx, action)
+        except Exception as e:
+            print(f"/ai action {action.kind} failed: {e!r}")
+            await ctx.message.channel.send(f"{action.description}: failed ({e}). Stopped here.")
+            return
+        for submessage in limitSplit(result):
+            await ctx.message.channel.send(submessage)
+
+async def runAiAction(ctx: commands.Context, action):
+    '''Executes one planned ai.Action and returns a message describing the outcome.'''
+    p = action.params
+    if action.kind == 'create_game':
+        name = p['name'] or f"{users.getName(ctx.message.author.id)}'s game"
+        if not await postNewGame(name):
+            return f"A game is already in progress: {games.getGameNameAndId()}"
+        return f"Created {games.getGameNameAndId()} in #games"
+
+    if action.kind == 'add_players':
+        lines = []
+        for player in p['player_ids']:
+            ok = games.addToTeam(player, p['team'], p['game_id'])
+            lines.append(f"{'Added' if ok else 'Could not add'} {users.getName(player)} to {p['team'].capitalize()}")
+        await refreshGameMessage(p['game_id'])
+        return '\n'.join(lines)
+
+    if action.kind in ('remove_players', 'move_players'):
+        lines = []
+        for player in p['player_ids']:
+            team = games.getPlayerTeam(player)
+            if not team:
+                lines.append(f"{users.getName(player)} is not in the game")
+                continue
+            games.removeFromTeam(player, team)
+            if action.kind == 'remove_players':
+                lines.append(f"Removed {users.getName(player)} from {team}")
+            elif games.addToTeam(player, p['team']):
+                lines.append(f"Moved {users.getName(player)} to {p['team'].capitalize()}")
+            else:
+                games.addToTeam(player, team)
+                lines.append(f"Could not move {users.getName(player)}, {p['team'].capitalize()} is full")
+        await refreshGameMessage()
+        return '\n'.join(lines)
+
+    if action.kind == 'set_winner':
+        if not games.getGame():
+            return "No active game found"
+        extra_channel = ctx.author.voice.channel.id if ctx.author.voice else None
+        await finishCurrentGame(p['team'], p['comment'], extra_channel)
+        return f"Game ended with winner: {p['team'].capitalize()}"
+
+    if action.kind == 'change_winner':
+        games.changeWinner(p["game_id"], p["team"])
+        await refreshGameMessage(p['game_id'])
+        await updateLeaderboardChannel()
+        return f"Game {p['game_id']} winner set to {p['team'].capitalize()}"
+
+    if action.kind in ('ban_players', 'unban_players'):
+        return '\n'.join(users.banUser(player, 'game_mgmt', remove=(action.kind == 'unban_players'))
+                         for player in p['player_ids'])
+
+    if action.kind == 'move_everyone_to_lobby':
+        extra_channel = ctx.author.voice.channel.id if ctx.author.voice else None
+        await moveEveryoneToLobby(extra_channel)
+        return "Moved everyone to Lobby"
+
+    if action.kind == 'show_game':
+        return games.showGame(p['game_id'])
+
+    if action.kind == 'show_player':
+        return users.showUser(p['player_id'])
+
+    if action.kind == 'show_leaderboard':
+        return users.showScoreboard(discord_id=ctx.message.author.id, full=True)
+
+    return f"Unknown action {action.kind}"
 
 
 # ------------ RUN BOT ------------

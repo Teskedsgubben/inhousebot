@@ -1,8 +1,10 @@
+import os
 import json
 import random
 import datetime
 import stats
 from emojis import emojis
+from ledger import newGroupId
 
 date_format = "%Y-%m-%d %H:%M"
 
@@ -36,20 +38,25 @@ class gameManager:
         #     self.indicator = None
     
     def loadFromJson(self):
+        # Only a missing file means 'start empty'. A corrupt file must stop the bot,
+        # otherwise the next write would replace the real data with an empty list.
         try:
             with open(self.filename) as input:
                 self.game_list = json.load(input)
             # for game in self.game_list:
-        except:
+        except FileNotFoundError:
             self.game_list = []
             print(f"No game json found at: {self.filename}")
     
     def writeToJson(self):
+        # Write to a temp file and swap it in, so a crash mid-write never leaves a truncated file
         try:
-            with open(self.filename, 'w') as output:
+            tmp = self.filename + '.tmp'
+            with open(tmp, 'w') as output:
                 json.dump(self.game_list, output)
-        except:
-            print(f"Failed to write json to: {self.filename}")
+            os.replace(tmp, self.filename)
+        except Exception as e:
+            print(f"Failed to write json to: {self.filename} ({e})")
 
     def getBlankGame(self):
         return {
@@ -321,17 +328,6 @@ class gameManager:
     # Shorthands for user functions
     def getAllPerks(self):
         return self.users.getAllPerks()
-    def readTransactions(self):
-        return self.users.readTransactions()
-    def writeTransaction(self, discord_id, item_type, item_spec, cost, date_time:datetime.datetime = datetime.datetime.now()):
-        '''Writes a transaction to file
-        discord_id = discord_id of buyer
-        item_type = perk, tip etc
-        item_spec = specific perk name, target player etc
-        cost = points spent by buyer
-        date_time = optional, uses datetime.datetime.now() if not specified'''
-        return self.users.writeTransaction(self, discord_id, item_type, item_spec, cost, date_time)
-  
 
     def computeScoreChanges(self, game_id: int = None):
         game = self.getGame(game_id)
@@ -346,18 +342,6 @@ class gameManager:
                     scores.update({player: -1})
         return scores
 
-    def computePointsPayouts(self, game_id: int = None):
-        game = self.getGame(game_id)
-        payouts = {}
-        if not game:
-            return payouts
-        players = set(game['teams']['radiant'] + game['teams']['dire'] + [bet['user'] for bet in game['bets']])
-        for player in players:
-            balance=self.users.getPointsBalance(player, include_bets=False)
-            perks = self.users.getUserPerks(player)
-            payouts.update({player: self.computeUserPayout(player, game_id, balance, perks)})
-        return payouts
-    
     def computeUserPayout(self, discord_id, game_id: int = None, balance: int = None, perks: list = []):
         game = self.getGame(game_id)
         payout = 0
@@ -398,24 +382,41 @@ class gameManager:
                 payout = -balance + 10
         return round(payout)
 
+    def payoutRows(self, game_id: int = None, balances: dict = None, group_id: str = None):
+        '''Ledger rows with each user's net payout for a game (one row per user, zero payouts skipped).
+        balances: optional {user_id: balance} to use for the 10-point floor instead of the current balance.'''
+        game = self.getGame(game_id)
+        if not game or not game['winner'] or game['winner'].lower() == 'none':
+            return []
+        rows = []
+        users_in_game = set(game['teams']['radiant'] + game['teams']['dire'] + [bet['user'] for bet in game['bets']])
+        for user in sorted(users_in_game):
+            if balances is not None and user in balances:
+                balance = balances[user]
+            else:
+                balance = self.users.getPointsBalance(user, include_bets=False)
+            payout = self.computeUserPayout(user, game['id'], balance, self.users.getUserPerks(user))
+            rows.append(self.users.ledger.row(user, payout, 'game_payout', game_id=game['id'], group_id=group_id))
+        return [r for r in rows if r['delta'] != 0]
+
     def setWinner(self, winning_team: str, game_id: int = None, comment: str = ''):
         game = self.getGame(game_id)
         if not game:
             return "Can't set winner. No ongoing game or invalid Game ID."
         if winning_team.lower() not in ['radiant','dire','none']:
             return f"{winning_team} isn't a valid winner ffs, use either Radiant, Dire or None"
-        if game['winner'] in ['radiant','dire']:
-            return f"Game {game['id']} already has winner {game['winner']}, reverting is not implemented yet"
-        # TODO game 220 vann Dire, inte Radiant
+        if game['winner']:
+            return f"Game {game['id']} already has winner {game['winner']}, use /changewinner instead"
         game['odds'] = self.getGameOdds(game_id)
         game['winner'] = winning_team.capitalize()
+        game['ended'] = datetime.datetime.now().strftime(date_format)
         game.update({'comment': comment.capitalize()})
         victory_text = self.showGame(game_id)
         if winning_team.lower() != 'none':
             for user, score in self.computeScoreChanges(game_id).items():
                 self.users.addScore(user, score)
-            for user, payout in self.computePointsPayouts(game_id).items():
-                self.users.addPoints(user, payout)
+            # Payouts are computed before any of them is applied, so each uses the pre-game balance
+            self.users.applyPointChanges(self.payoutRows(game_id), write=False)
             self.users.writeToJson()
 
         if game == self.current_game:
@@ -426,10 +427,44 @@ class gameManager:
         self.writeToJson()
         return victory_text
     
-    def changeWinner(self, winning_team: str):
-        return
-    
-    
+    def changeWinner(self, game_id: int, winning_team: str):
+        '''Changes the result of a finished game: reverses its earlier points and MMR changes,
+        then applies the new result. Payouts use the users' current perks.'''
+        game = self.getGame(game_id)
+        if not game or game == self.current_game:
+            return f"No finished game with id {game_id} found"
+        winning_team = winning_team.capitalize()
+        if winning_team not in ['Radiant', 'Dire', 'None']:
+            return f"{winning_team} isn't a valid winner, use Radiant, Dire or None"
+        old_winner = game['winner']
+        if old_winner == winning_team:
+            return f"Game {game['id']} already has winner {winning_team}"
+
+        group_id = newGroupId(f"changewinner-{game['id']}")
+        # Undo the old result: points from the ledger (net of earlier changes to this game), and MMR/stats
+        reversal = [self.users.ledger.row(user, -net, 'reversal', game_id=game['id'], group_id=group_id,
+                                          note=f"Winner changed from {old_winner} to {winning_team}")
+                    for user, net in self.users.ledger.gameNetChanges(game['id']).items() if net != 0]
+        if old_winner and old_winner.lower() != 'none':
+            for user, score in self.computeScoreChanges(game['id']).items():
+                self.users.removeScore(user, score)
+
+        # Apply the new result, using balances as they are after the reversal for the 10-point floor
+        game['winner'] = winning_team
+        payouts = []
+        if winning_team != 'None':
+            balances = {u['id']: u['points'] for u in self.users.user_list}
+            for r in reversal:
+                balances[r['user_id']] = balances.get(r['user_id'], 0) + r['delta']
+            payouts = self.payoutRows(game['id'], balances=balances, group_id=group_id)
+            for user, score in self.computeScoreChanges(game['id']).items():
+                self.users.addScore(user, score)
+
+        self.users.applyPointChanges(reversal + payouts, write=False)
+        self.users.writeToJson()
+        self.writeToJson()
+        return self.showGame(game['id'])
+
     # def getStreaks(self, discord_id: int):
     #     records = {
     #         'games_won': 0,
