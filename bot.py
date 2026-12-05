@@ -783,8 +783,9 @@ async def aiCommand(ctx: commands.Context):
             print(f"/ai action {action.kind} failed: {e!r}")
             await ctx.message.channel.send(f"{action.description}: failed ({e}). Stopped here.")
             return
-        for submessage in limitSplit(result):
-            await ctx.message.channel.send(submessage)
+        if result:
+            for submessage in limitSplit(result):
+                await ctx.message.channel.send(submessage)
 
 async def runAiAction(ctx: commands.Context, action):
     '''Executes one planned ai.Action and returns a message describing the outcome.'''
@@ -851,6 +852,11 @@ async def runAiAction(ctx: commands.Context, action):
 
     if action.kind == 'show_leaderboard':
         return users.showScoreboard(discord_id=ctx.message.author.id, full=True)
+
+    if action.kind == 'show_points_graph':
+        plotter.createPointsGraph(users, p['player_ids'], path+'plot.png')
+        await ctx.channel.send(file=discord.File(path+'plot.png'))
+        return ''
 
     return f"Unknown action {action.kind}"
 

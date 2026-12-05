@@ -8,7 +8,7 @@ import os
 import difflib
 import aiohttp
 
-DEFAULT_MODEL = 'gemini-3.8-flash'
+DEFAULT_MODEL = 'gemini-3.6-flash'  # 3.8-flash took 30-65 s per request on the free tier; 3.6 takes 1-5 s
 API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
 TEAMS = ['radiant', 'dire']
 
@@ -70,6 +70,8 @@ TOOLS = [
      'parameters': {'type': 'object', 'properties': {'player': {'type': 'string', 'description': 'Player name as written'}},
                     'required': ['player']}},
     {'name': 'show_leaderboard', 'description': 'Show the full points leaderboard.'},
+    {'name': 'show_points_graph', 'description': "Plot one or more players' points over time in one graph.",
+     'parameters': {'type': 'object', 'properties': {'players': _players()}, 'required': ['players']}},
 ]
 
 SYSTEM_PROMPT = '''You operate the admin commands of a Discord bot that runs Dota 2 inhouse games (5v5, teams Radiant and Dire).
@@ -102,7 +104,7 @@ async def askGemini(text: str, api_key: str, model: str = DEFAULT_MODEL, timeout
     except aiohttp.ClientError as e:
         raise AiError(f"Could not reach Gemini: {e}")
     except TimeoutError:
-        raise AiError("Gemini did not answer in time")
+        raise AiError("Inhousebot ignored you")
     return parseResponse(data)
 
 
@@ -289,5 +291,10 @@ def _planOne(name, args, games, users, state):
 
     if name == 'show_leaderboard':
         return Action(name, "Show the leaderboard", False)
+
+    if name == 'show_points_graph':
+        players = _resolveAll(users, args['players'])
+        return Action(name, f"Show points graph for {', '.join(_who(p) for p in players)}", False,
+                      player_ids=[p['id'] for p in players])
 
     raise PlanError("Unknown action")
