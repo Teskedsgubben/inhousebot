@@ -26,7 +26,6 @@ ledger = Ledger(path+"inhouse.db")
 users = userTable(path+"users.json", ledger=ledger)
 games = gameManager(path+"games.json", users=users)
 users.syncWithLedger()
-ai_env = ai.loadEnv(path+'.env')
 
 async def verifyCorrectChannel(message_channel, channel=channels["Commands"], user=None):
     if message_channel.id != channel:
@@ -740,6 +739,7 @@ async def aiCommand(ctx: commands.Context):
     if not text:
         await ctx.message.channel.send("Usage: `/ai what you want done`, e.g. `/ai add alrik and eddie to radiant`")
         return
+    ai_env = ai.loadEnv(path+'.env')  # read per call, so key changes need no restart
     api_key = ai_env.get('GEMINI_API_KEY')
     if not api_key:
         await ctx.message.channel.send("No GEMINI_API_KEY found in .env")
@@ -747,7 +747,8 @@ async def aiCommand(ctx: commands.Context):
 
     try:
         async with ctx.typing():
-            calls, reply = await ai.askGemini(text, api_key, ai_env.get('GEMINI_MODEL', ai.DEFAULT_MODEL))
+            calls, reply = await ai.askGemini(text, api_key, ai_env.get('GEMINI_MODEL', ai.DEFAULT_MODEL),
+                                              requester=users.getName(ctx.message.author.id))
     except ai.AiError as e:
         await ctx.message.channel.send(str(e))
         return

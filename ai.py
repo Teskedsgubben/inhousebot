@@ -82,11 +82,12 @@ Rules:
 The admin may write in English or Swedish.'''
 
 
-async def askGemini(text: str, api_key: str, model: str = DEFAULT_MODEL, timeout: int = 30):
-    '''Returns (calls, reply_text). calls is a list of {"name": str, "args": dict}.'''
+async def askGemini(text: str, api_key: str, model: str = DEFAULT_MODEL, timeout: int = 30, requester: str = None):
+    '''Returns (calls, reply_text). calls is a list of {"name": str, "args": dict}.
+    requester: the admin's player name, so the model can resolve "me"/"my" itself.'''
     body = {
         'systemInstruction': {'parts': [{'text': SYSTEM_PROMPT}]},
-        'contents': [{'role': 'user', 'parts': [{'text': text}]}],
+        'contents': [{'role': 'user', 'parts': [{'text': f"Request from admin {requester}: {text}" if requester else text}]}],
         'tools': [{'functionDeclarations': TOOLS}],
         'toolConfig': {'functionCallingConfig': {'mode': 'AUTO'}},
     }
