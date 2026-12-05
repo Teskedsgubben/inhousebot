@@ -25,4 +25,4 @@ On the Pi the bot runs as the systemd service `inhousebot` (starts at boot, rest
 - Stop / start: `sudo systemctl stop inhousebot` / `sudo systemctl start inhousebot`
 - Logs: `journalctl -u inhousebot` (errors) and `botlog.log` (prints)
 
-Don't start it by hand with `./inhousebot.sh &` or kill it with `kill`: the script runs `pkill python`, and systemd may then start a second copy.
+Don't start it by hand or kill it with `kill`. `inhousebot.sh` refuses to start while the service is running.

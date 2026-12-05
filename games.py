@@ -31,11 +31,6 @@ class gameManager:
             self.loadFromJson()
         else:
             self.game_list = []
-        # try:
-        #     from indicator import indicator
-        #     self.indicator = indicator(red_pin=21, green_pin=26)
-        # except:
-        #     self.indicator = None
     
     def loadFromJson(self):
         # Only a missing file means 'start empty'. A corrupt file must stop the bot,
@@ -117,8 +112,6 @@ class gameManager:
         game['created'] = datetime.datetime.now().strftime(date_format)
         
         self.current_game = game
-        # if self.indicator:
-        #     self.indicator.setReady()
         return self.showGame()
 
     def getGame(self, game_id: int = None):
@@ -179,11 +172,42 @@ class gameManager:
         game['teams'][team].append(discord_id)
         if game_id:
             self.writeToJson()
-        # if self.indicator and len(players) >= 9:
-        #     self.indicator.setBusy()
         
         return True
     
+    def forceAdd(self, discord_id, team: str, game_id: int = None):
+        """Adds a player to a team, in the current game or in a finished one. Returns (ok, message).
+        For a finished game, the player's result is applied as if they had been in the team when the winner was set:
+        win/loss, MMR and points (the change in their payout for that game, with the 10-point floor)."""
+        game = self.getGame(game_id)
+        if not game:
+            return False, f"No game with id {game_id} found"
+        team = team.lower()
+        name = self.users.getName(discord_id)
+        finished = game is not self.current_game
+        settle = finished and (game['winner'] or 'none').lower() != 'none'
+        perks = self.users.getUserPerks(discord_id)
+        payout_before = self.computeUserPayout(discord_id, game['id'], None, perks) if settle else 0
+        if not self.addToTeam(discord_id, team, game['id'] if finished else None):
+            return False, f"Couldn't add {name} to {team.capitalize()} in game {game['id']}: already in the game or team full"
+        if not settle:
+            return True, f"Added {name} to {team.capitalize()} in game {game['id']}"
+
+        mmr_before = self.users.getUserMMR(discord_id)
+        self.users.addScore(discord_id, 1 if team == game['winner'].lower() else -1)
+        mmr_change = self.users.getUserMMR(discord_id) - mmr_before
+        balance = self.users.getPointsBalance(discord_id, include_bets=False)
+        delta = self.computeUserPayout(discord_id, game['id'], None, perks) - payout_before
+        if balance + delta < 10:
+            delta = 10 - balance
+        self.users.applyPointChanges([self.users.ledger.row(
+            discord_id, delta, 'game_payout', game_id=game['id'], note=f"force-added to {team} after the game")],
+            write=False)
+        self.users.writeToJson()
+        result = 'win' if team == game['winner'].lower() else 'loss'
+        return True, (f"Added {name} to {team.capitalize()} in game {game['id']} ({result}: "
+                      f"{delta:+} points, {mmr_change:+} MMR)")
+
     def addBet(self, discord_id, bet_value: int, team: str):
         game = self.getGame()
         if not game:
@@ -241,8 +265,6 @@ class gameManager:
             return False
         self.current_game['teams'][team].remove(discord_id)
         
-        # if self.indicator:
-        #     self.indicator.setReady()
         return True
 
     # ╚ ╔ ╝ ╗ ║ ═ ╠ ╣ ╩ ╦ ╬ 

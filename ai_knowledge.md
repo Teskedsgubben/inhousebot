@@ -62,16 +62,15 @@ Commands are text messages starting with `/`. Unless stated otherwise they only 
 ## Fun and misc
 - `/test`: replies "I'm awake mf". `/roll`: a number 0–100 with commentary (works in any channel). `/rollall`: rolls for everyone in the Lobby voice channel.
 - `/lobby`: moves everyone in Radiant/Dire voice (and the caller's channel) to Lobby.
+- `/banlist`: lists banned users (everyone can use it). `/mystats` also shows if you're banned.
 - `/commands`: points to #instructions. `/updateinstructions` (registered): reposts the README in #instructions.
 
 ## Admin-only commands
-- `/forceadd <game_id> <radiant|dire> ["discord_id",...]`: adds players to a game, including finished ones. This doesn't change payouts that already happened.
+- `/forceadd <game_id> <radiant|dire> <player>` or `/forceadd <game_id> <team> ["player1","player2"]` (names or discord ids): adds players to the current game or to a finished one. In a finished game the player's result is applied as if they had played: win or loss, MMR, and points (a win gives +50, perks count, never below 10). /changewinner later reverses it correctly.
 - `/changewinner <game_id> <radiant|dire>`: fixes the winner of a finished game. It reverses the old points, MMR and win/loss, then applies the new result.
 - `/updategame <game_id>`: re-renders a game's message in #games.
-- `/banuser game_mgmt <discord_id>` and `/unbanuser game_mgmt <discord_id>`: ban or unban someone from /newgame and /winner.
+- `/banuser <name or discord id>` and `/unbanuser <name or discord id>`: ban or unban someone from game management (/newgame and /winner).
 - `/purge -f <this-channel-name>`: deletes the messages in the current channel.
-- `/retroadd -user <discord_id> -team <radiant|dire> -game <game_id>`: adds one player to a game, like /forceadd.
-- `/banish -a|-r <x>`: a joke command with no real effect.
 
 ## /ai (everyone)
 `/ai <free text>` in English or Swedish, in #commands. Non-admins can send at most 5 requests per 20 seconds, because it runs on a free tier. It can:

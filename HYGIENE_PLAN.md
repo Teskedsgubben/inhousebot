@@ -44,8 +44,8 @@ The code on this device is the live bot. Fixes only take effect after `sudo syst
 
 - [x] Remove `gameManager.writeTransaction` (it passes `self` twice and is unused), `gameManager.changeWinner` (stub), `userTable.getUserByCustomId` (references the removed `other_ids`), and the duplicate `medals` dict in users.py (already in emojis.py). **Done 2026-12-05. `changeWinner` is now real (ledger reversals).**
 - [x] Fix or remove the sort options in `showAllUsers` other than `name` (they read `u['wins']` instead of `u['stats']['wins']`, and are unused). **Done 2026-12-05.**
-- [ ] Remove `/banish` and `banishMove` (an in-memory list that is never used, plus hardcoded channel IDs), or wire it up properly.
-- [ ] *(partly done 2026-12-05: `transactions.py`, `dummy.json` and `pointsdata.json` moved out of the repo, and the generated JSON is gitignored)* Remove or `.gitignore` the scratch files: `transactions.py` (empty), `dummy.json`, `pointsdata.json`, `plot.png`, `dota2_test*.py`, `test.py`, and `indicator.py` together with its commented-out uses in games.py.
+- [x] Remove `/banish` and `banishMove` (an in-memory list that is never used, plus hardcoded channel IDs), or wire it up properly. **Done 2026-12-05: removed. Bans got `/banlist`, ban/unban by name, and bans shown in /mystats. `/retroadd` was merged into `/forceadd`, which now applies results to finished games.**
+- [ ] *(partly done 2026-12-05: `transactions.py`, `dummy.json` and `pointsdata.json` moved out of the repo, and the generated JSON is gitignored)* Remove or `.gitignore` the scratch files: `transactions.py` (empty), `dummy.json`, `pointsdata.json`, `plot.png`, `dota2_test*.py`, `test.py`, and `indicator.py` together with its commented-out uses in games.py. *(indicator removed 2026-12-05)*
 - [x] Add `requirements.txt` (`discord.py==2.3.2`, `matplotlib==3.9.0`). **Done 2026-12-05.**
 - [x] Update README_DEVS.md: start, stop and restart the bot through the systemd service instead of `./inhousebot.sh &` and `kill`. **Done 2026-12-05.**
 
@@ -55,4 +55,4 @@ The code on this device is the live bot. Fixes only take effect after `sudo syst
 
 - Persist the current game to disk (e.g. `current_game.json`) so a restart doesn't lose an open game.
 - Cap or rotate `botlog.log`.
-- Change `pkill 'python'` in inhousebot.sh to something narrower (`pkill -f bot.py`), or remove it, since systemd already manages the process.
+- ~~Change `pkill 'python'` in inhousebot.sh~~ **Done 2026-12-05: removed. The script `exec`s python unbuffered and refuses a manual start while the service runs.**

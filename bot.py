@@ -496,61 +496,50 @@ async def addPerk(ctx: commands.Context):
         await ctx.message.channel.send(users.addPerk(ctx.message.author.id,args[1].lower()))
 
 ### ADMIN COMMANDS ###
+def findUser(text: str):
+    """Finds a registered user from a discord id or a name (exact, then the same matching as /ai).
+    Returns (user, error)."""
+    text = text.strip()
+    if text.isnumeric() and users.isUser(int(text)):
+        return users.getUser(int(text)), None
+    user = users.getUserFromName(text)
+    if user:
+        return user, None
+    try:
+        return ai.resolvePlayer(users, text), None
+    except ai.PlanError as e:
+        return None, str(e)
+
+async def setBan(ctx: commands.Context, remove: bool):
+    command = 'unbanuser' if remove else 'banuser'
+    if ctx.message.author.id not in config['admins'].values():
+        await ctx.message.channel.send(f"The {command} command can only be used by admins, respect authority")
+        return
+    args = ctx.message.content.split()[1:]
+    if args and args[0].lower() == 'game_mgmt':  # the only ban type; still accepted for the old usage
+        args = args[1:]
+    if not args:
+        await ctx.message.channel.send(f"Usage: `/{command} <name or discord id>`. See bans with `/banlist`.")
+        return
+    user, error = findUser(' '.join(args))
+    if not user:
+        await ctx.message.channel.send(error)
+        return
+    await ctx.message.channel.send(users.banUser(user['id'], 'game_mgmt', remove=remove))
+
 @bot.command(name='banuser')
 async def banUser(ctx: commands.Context):
-    if ctx.message.author.id not in config['admins'].values():
-        await ctx.message.channel.send("The banuser command can only be used by admins, respect authority")
-        return
-    args = ctx.message.content.split()
-    if len(args) < 3:
-        await ctx.message.channel.send(f"Usage /ban type discord_id")
-        return
-    if not args[2].isnumeric():
-        await ctx.message.channel.send(f"Usage /ban type discord_id")
-        return
-    await ctx.message.channel.send(users.banUser(int(args[2]), args[1]))
+    await setBan(ctx, remove=False)
 
 @bot.command(name='unbanuser')
 async def unbanUser(ctx: commands.Context):
-    if ctx.message.author.id not in config['admins'].values():
-        await ctx.message.channel.send("The unbanuser command can only be used by admins, respect authority")
-        return
-    args = ctx.message.content.split()
-    if len(args) < 3:
-        await ctx.message.channel.send(f"Usage /unban type discord_id")
-        return
-    if not args[2].isnumeric():
-        await ctx.message.channel.send(f"Usage /unban type discord_id")
-        return
-    await ctx.message.channel.send(users.banUser(int(args[2]), args[1], remove=True))
+    await setBan(ctx, remove=True)
 
-
-banished_users=[]
-@bot.command(name='banish')
-async def banishUser(ctx: commands.Context):
-    if ctx.message.author.id not in config['admins'].values():
-        await ctx.message.channel.send("The banish command can only be used by admins, respect authority")
+@bot.command(name='banlist')
+async def banList(ctx: commands.Context):
+    if not await verifyCorrectChannel(ctx.message.channel):
         return
-    args = ctx.message.content.split()
-    if '-r' in args:
-        if args[2] in banished_users:
-            banished_users.remove(args[2])
-            await ctx.message.channel.send(f"Heroically saved {args[2]}")
-        else:
-            await ctx.message.channel.send(f"Dafaq? {args[2]} isn't even banned")
-    elif '-a' in args:
-        banished_users.append(args[2])
-        await ctx.message.channel.send(f"User {args[2]} is now banished into eternal exile")
-    print(f"Banished users updated: {banished_users}")
-
-
-async def banishMove(member):
-    # == 224608707231744000:
-    if not member:
-        print(f"Couldn't find member: {member.id}")
-        return
-    await member.move_to(bot.get_channel(1233755145884663880))
-    await bot.get_channel(842045131301060619).send(f"{member.mention} tried to move, but is pathetically banished. Shame, shaaaame, SHAAAAAME!!")
+    await ctx.message.channel.send(users.showBans())
 
 
 @bot.command(name='purge')
@@ -567,101 +556,47 @@ async def purgeChannel(ctx: commands.Context):
         return
     await ctx.message.channel.purge()
 
-@bot.command(name='retroadd')
-async def retroAddUser(ctx: commands.Context):
-    if not await verifyCorrectChannel(ctx.message.channel):
-        return
-    if ctx.message.author.id not in config['admins'].values():
-        await ctx.message.channel.send("retroadd is currently admin only")
-        return
-    args = ctx.message.content.split()
-    user_flag = '-user'
-    team_flag = '-team'
-    game_flag = '-game'
-
-    if (user_flag not in args) or (team_flag not in args) or (game_flag not in args):
-        await ctx.message.channel.send(f"This commands need flags for: *{user_flag}*, *{team_flag}* and *{game_flag}*")
-        return
-    if args[-1] == user_flag or args[-1] == team_flag or args[-1] == game_flag:
-        await ctx.message.channel.send(f"retroadd incorrectly parsed, cannot end with flag")
-        return
-    user_id = args[args.index(user_flag)+1]
-    team_id = args[args.index(team_flag)+1].lower()
-    game_id = args[args.index(game_flag)+1]
-    if not user_id.isnumeric() or not game_id.isnumeric():
-        await ctx.message.channel.send(f"User and game must be numeric ids")
-        return
-    user_id, game_id = int(user_id), int(game_id)
-    if not users.isUser(user_id):
-        await ctx.message.channel.send(f"Invalid player")
-        return
-    if team_id not in ['radiant','dire']:
-        await ctx.message.channel.send(f"Invalid team")
-        return
-    if not games.getGame(game_id):
-        await ctx.message.channel.send(f"Invalid game")
-        return
-
-    game_message_id = games.getGameMessageId(game_id)
-
-    if not games.addToTeam(user_id, team_id, game_id=game_id):
-        await ctx.message.channel.send(f"Failed to add user retroactively, player already in game or team full?")
-        return
-    game_message = await bot.get_channel(channels['Games']).fetch_message(game_message_id)
-    await game_message.edit(content=games.showGame(game_id))
-
-
 @bot.command(name='forceadd')
 async def forceAddUser(ctx: commands.Context):
+    """Adds players to a team in the current or a finished game. In a finished game their result
+    (win/loss, MMR, points) is applied too. Players are names or discord ids."""
     if not await verifyCorrectChannel(ctx.message.channel):
         return
     if ctx.message.author.id not in config['admins'].values():
         await ctx.message.channel.send("forceadd is currently admin only")
         return
-    
-
+    usage = 'Usage: `/forceadd <game_id> <radiant|dire> <player>` or `/forceadd <game_id> <team> ["player1","player2"]` (names or discord ids)'
     args = ctx.message.content.split()
-    if len(args) < 4:
-        await ctx.message.channel.send("Usage: /forceadd game_id team [\"player1_id\",\"player2_id\"]")
+    if len(args) < 4 or not args[1].isnumeric() or args[2].lower() not in ['radiant', 'dire']:
+        await ctx.message.channel.send(usage)
         return
-    
-    # radiant: ["291610583210393604","121279392273006595","291610583210393604","257170522654113792","240529541993332737"]
-    # dire: ["154675853064667136","123863796316897283","207903578550042626","170515240184840196","171321137551114240",]
-
-    # RANDOM SHIT FROM HERE DOWN
-    if not args[1].isnumeric():
-        await ctx.message.channel.send("First argument of forceadd needs to be a numeric game id")
-        return
-    if not args[2].lower() in ['radiant','dire']:
-        await ctx.message.channel.send("Second argument of forceadd needs to be a valid team (radiant or dire)")
-        return
-    
-    try:
-        players = json.loads(' '.join(args[3:]),parse_int=True)
-    except:
-        await ctx.message.channel.send("Third argument of forceadd needs to be a list of players' discord_ids")
+    game_id, team = int(args[1]), args[2].lower()
+    rest = ' '.join(args[3:])
+    if rest.startswith('['):
+        try:
+            queries = [str(p) for p in json.loads(rest)]
+        except json.JSONDecodeError:
+            await ctx.message.channel.send(usage)
+            return
+    else:
+        queries = [rest]
+    if not games.getGame(game_id):
+        await ctx.message.channel.send(f"Couldn't find a game with ID {game_id}")
         return
 
-    game_id = int(args[1])
-    team = args[2].lower()
-    game = games.getGame(game_id)
-    if not game:
-        await ctx.message.channel.send(f"Couldn't find a game with ID \"{args[1]}\"")
-        return
-
-
-    for player in [int(p) for p in players]:
-        # addToTeam(self, discord_id, team: str, game_id: int = None):
-        if not users.isUser(player):
-            await ctx.message.channel.send(f"Player {player} was not found as a registered player")
-        elif not games.addToTeam(player, team, game_id):
-            await ctx.message.channel.send(f"Couldn't add {player} to the {team} in game {game_id}")
-        else:
-            await ctx.message.channel.send(f"Added {player} to the {team} in game {game_id}!")
-
-    game_message_id = games.getGameMessageId(game_id)
-    game_message = await bot.get_channel(channels['Games']).fetch_message(game_message_id)
-    await game_message.edit(content=games.showGame(game_id))
+    finished = games.getGame(game_id) is not games.getGame()
+    lines = []
+    for query in queries:
+        user, error = findUser(query)
+        if not user:
+            lines.append(error)
+            continue
+        ok, message = games.forceAdd(user['id'], team, game_id)
+        lines.append(message)
+    await ctx.message.channel.send('\n'.join(lines))
+    await refreshGameMessage(game_id)
+    if finished:
+        await updateLeaderboardChannel()
 
 
 @bot.command(name='changewinner')
@@ -830,11 +765,11 @@ async def runAiAction(ctx: commands.Context, action):
         return f"Created {games.getGameNameAndId()} in #games"
 
     if action.kind == 'add_players':
-        lines = []
-        for player in p['player_ids']:
-            ok = games.addToTeam(player, p['team'], p['game_id'])
-            lines.append(f"{'Added' if ok else 'Could not add'} {users.getName(player)} to {p['team'].capitalize()}")
+        finished = games.getGame(p['game_id']) is not games.getGame()
+        lines = [games.forceAdd(player, p['team'], p['game_id'])[1] for player in p['player_ids']]
         await refreshGameMessage(p['game_id'])
+        if finished:
+            await updateLeaderboardChannel()
         return '\n'.join(lines)
 
     if action.kind in ('remove_players', 'move_players'):
@@ -890,6 +825,9 @@ async def runAiAction(ctx: commands.Context, action):
         plotter.createPointsGraph(users, p['player_ids'], path+'plot.png')
         await ctx.channel.send(file=discord.File(path+'plot.png'))
         return ''
+
+    if action.kind == 'show_bans':
+        return users.showBans()
 
     if action.kind == 'reply':
         return p['text']

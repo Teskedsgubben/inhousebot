@@ -142,6 +142,8 @@ class userTable:
         message += f"Unlocked perks: {len(user['perks'])}\n"
         for perk in user['perks']:
             message += f"- {perk.capitalize()}\n"
+        if user.get('bans'):
+            message += f"Banned from: {', '.join(self.BAN_LABELS.get(b, b) for b in user['bans'])}\n"
 
         
         return message
@@ -233,6 +235,19 @@ class userTable:
                 user['bans'].append(ban_type)
                 self.writeToJson()
                 return f"Ban of type *{ban_type}* added to user {discord_id} ({self.getName(discord_id)})"
+
+    BAN_LABELS = {'game_mgmt': 'game management (/newgame, /winner)'}
+
+    def getBannedUsers(self):
+        '''[(user, [ban types])] for every user with at least one ban, sorted by name.'''
+        return sorted([(u, u['bans']) for u in self.user_list if u.get('bans')], key=lambda x: x[0]['name'].lower())
+
+    def showBans(self):
+        banned = self.getBannedUsers()
+        if not banned:
+            return "Nobody is banned. Suspiciously well-behaved bunch."
+        lines = [f"- **{u['name']}** ({u['id']}): {', '.join(self.BAN_LABELS.get(b, b) for b in bans)}" for u, bans in banned]
+        return "**Banned users**\n" + '\n'.join(lines)
 
     def isBanned(self, discord_id, ban_type: str):
         user = self.getUser(discord_id)

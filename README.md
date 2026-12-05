@@ -68,3 +68,4 @@ It can only do what you could do yourself with the normal commands, so adding or
 - **/roll**: Roll a number between 0-100
 - **/rollall**: Roll a number between 0-100 for all players in the *Lobby* voice channel
 - **/lobby**: Moves everyone in the *Radiant* and *Dire* voice channels to *Lobby*
+- **/banlist**: See who is banned from creating games and setting winners

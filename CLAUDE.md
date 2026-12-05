@@ -8,11 +8,11 @@ Discord bot for "DHIL" (Dota House Inhouse League): organises 5v5 Dota 2 inhouse
 
 - **Host**: Raspberry Pi `tinker` (Ubuntu, arm64), user `felix`. The bot runs from this directory.
 - **Python 3.11** venv in `botvenv/` (gitignored): `discord.py 2.3.2` (which brings `aiohttp`), `matplotlib 3.9`, `numpy`. SQLite comes from Python's built-in `sqlite3`. There is no requirements.txt. Avoid installing packages into the live venv when possible.
-- **How it runs**: the systemd unit `/etc/systemd/system/inhousebot.service` is enabled and starts at boot (`User=felix`, `WorkingDirectory=/home/felix/inhousebot`, `Restart=on-failure`). It runs `ExecStart=inhousebot.sh`, which does `pkill 'python'` followed by `nohup botvenv/bin/python bot.py >> botlog.log` in the foreground.
+- **How it runs**: the systemd unit `/etc/systemd/system/inhousebot.service` is enabled and starts at boot (`User=felix`, `WorkingDirectory=/home/felix/inhousebot`, `Restart=on-failure`). It runs `ExecStart=inhousebot.sh`, which `exec`s `botvenv/bin/python -u bot.py >> botlog.log`, so systemd tracks the python process directly. The script refuses to start by hand while the service is active.
 - **Restart** (needed after any code change, because Python doesn't hot-reload): `sudo systemctl restart inhousebot`. Status: `systemctl status inhousebot`. Stop: `sudo systemctl stop inhousebot`. `sudo` needs a password, so Claude can't run these; ask the user to.
   - **Before restarting**, check #games for an open game. The current game lives only in memory, so a restart loses its teams and bets.
-  - Don't use the old manual method from README_DEVS.md (`./inhousebot.sh &` or `kill <pid>`). Its `pkill 'python'` kills **every** python process of the user, including the service's. Because of `Restart=on-failure`, systemd can then start a second copy of the bot alongside the manual one.
-- **Logs**: `journalctl -u inhousebot` holds discord.py logging and tracebacks (they go to stderr). `print()` output (stdout) goes to `botlog.log` in the repo. It is gitignored and block-buffered, so recent prints may not show up there yet. Its last entries are from 2025.
+  - Don't start the bot by hand or with `kill`. Always go through systemctl.
+- **Logs**: `journalctl -u inhousebot` holds discord.py logging and tracebacks (they go to stderr). `print()` output (stdout) goes to `botlog.log` in the repo. It is gitignored. Python runs unbuffered (`-u`), so prints show up immediately.
 - **Quick test**: send `/test` in Discord. The bot replies "I'm awake mf".
 - **Backups**: cron runs `gitbackup.sh` at 01:00 and 13:00. It runs `backup_ledger.py`, which writes a readable dump `ledger_dump.sql` and a consistent snapshot `inhouse.db.bak` (gitignored). It then commits `games.json users.json transactions.csv ledger_dump.sql` as `auto_data_backup` and pushes to `origin` (`git@github.com:Teskedsgubben/inhousebot.git`). Output and errors go to `gitbackup.log`.
 - **Secrets**: `creds.json` holds the Discord token and `.env` holds `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`). Both are gitignored. Never print or commit them.
@@ -40,7 +40,6 @@ Discord bot for "DHIL" (Dota House Inhouse League): organises 5v5 Dota 2 inhouse
 | `transactions.csv` | Old log of perk purchases and tips, kept as an archive since 2026-12-05. The bot no longer writes to it. |
 | `ai_knowledge.md` | Reference for `/ai` answers: every command (user and admin), the game flow, betting, odds, payouts, perks and MMR. Contains no infrastructure details, because it is sent to Gemini. |
 | `README.md` | User-facing instructions. `/updateinstructions` posts it into #instructions, split on `\n#`. |
-| `indicator.py` | Unused GPIO LED status light. Its usage is commented out in games.py. |
 | `dota2_test*.py`, `test.py`, `dummy.json`, `pointsdata.json`, `transactions.py` (empty) | Scratch or leftover files. `*test*` is gitignored. |
 
 `path = '/home/felix/inhousebot/'` is hardcoded in `bot.py` for all files the bot uses: creds, config, `.env`, `users.json`, `games.json`, `inhouse.db` and `plot.png`.
@@ -100,7 +99,7 @@ Older records may be missing `odds`, `comment` or `bets` (the `bans` key is opti
 - registered and not `game_mgmt`-banned: create a game, set the winner;
 - anyone: lobby, show actions, reply.
 
-`ai.planActions` enforces these rules in Python (its defaults deny). Gemini is also offered only the tools the user is allowed to use (`ai.toolsFor`). Non-admins are rate limited to 5 requests per rolling 20 s per user (`AI_RATE_LIMIT`/`AI_RATE_WINDOW` in bot.py, in memory) to spare the free-tier quota.
+`ai.planActions` enforces these rules in Python (its defaults deny). Gemini is offered all tools, each labelled with who may use it and whether this user may (`ai.toolsFor`), so it can answer "that's admin only" instead of "impossible". The label only informs the model; the Python check is what enforces it. Non-admins are rate limited to 5 requests per rolling 20 s per user (`AI_RATE_LIMIT`/`AI_RATE_WINDOW` in bot.py, in memory) to spare the free-tier quota.
 - The text goes to Gemini (`ai.askGemini`, REST `generateContent` with function calling, default model `gemini-3.6-flash`, because 3.8-flash was very slow on the free tier). Gemini can only choose from `ai.TOOLS`:
   - create a game;
   - add, remove or move players;
@@ -117,9 +116,11 @@ Older records may be missing `odds`, `comment` or `bets` (the `bans` key is opti
 
 ## Commands
 
-User commands: `/ai <text>` `/test /roll /rollall /lobby /commands /register /setname /newgame /bet /winner /tip /mystats /stats -me|-full|-vs /pointsgraph ["name",...] /scoreboard [-full] /leaderboard /showperks /buyperk <perk> /updateleaderboard /updateinstructions`
+User commands: `/ai <text>` `/test /roll /rollall /lobby /commands /register /setname /newgame /bet /winner /tip /mystats /stats -me|-full|-vs /pointsgraph ["name",...] /scoreboard [-full] /leaderboard /showperks /buyperk <perk> /updateleaderboard /updateinstructions /banlist`
 
-Admin commands: `/banuser game_mgmt <id>`, `/unbanuser`, `/banish -a|-r <x>` (in-memory only, and `banishMove` is never called), `/purge -f <channel-name>`, `/retroadd -user -team -game`, `/forceadd <game_id> <team> [ids]`, `/changewinner <game_id> <team>`, `/updategame <game_id>`
+Admin commands: `/banuser <name|id>`, `/unbanuser <name|id>`, `/purge -f <channel-name>`, `/forceadd <game_id> <team> <player | ["names or ids"]>`, `/changewinner <game_id> <team>`, `/updategame <game_id>`
+
+`/forceadd` (`games.forceAdd`, also used by `/ai`) on a finished game applies the player's result: win/loss and MMR (`addScore`), plus one `game_payout` ledger row with the change in their payout for that game, floored at 10. `/changewinner` reverses it through the ledger like any other payout. Forceadds before 2026-12-05 never paid out, and the rebuilt history reflects that.
 
 ## Working on this repo
 

@@ -73,6 +73,8 @@ TOOLS = [
      'parameters': {'type': 'object', 'properties': {'player': {'type': 'string', 'description': 'Player name as written'}},
                     'required': ['player']}},
     {'name': 'show_leaderboard', 'description': 'Show the full points leaderboard.'},
+    {'name': 'show_bans', 'description': 'List all banned users and what they are banned from. '
+                                         'To check one player, show_player also shows their bans.'},
     {'name': 'show_points_graph', 'description': "Plot one or more players' points over time in one graph.",
      'parameters': {'type': 'object', 'properties': {'players': _players()}, 'required': ['players']}},
     {'name': 'reply', 'description': 'Answer in the chat with text: questions about how the bot, its commands, betting, '
@@ -90,7 +92,7 @@ PERMISSIONS = {
     'add_players': 'admin', 'remove_players': 'admin', 'move_players': 'admin',
     'change_winner': 'admin', 'ban_players': 'admin', 'unban_players': 'admin',
     'move_everyone_to_lobby': 'anyone', 'show_game': 'anyone', 'show_player': 'anyone',
-    'show_leaderboard': 'anyone', 'show_points_graph': 'anyone', 'reply': 'anyone',
+    'show_leaderboard': 'anyone', 'show_points_graph': 'anyone', 'show_bans': 'anyone', 'reply': 'anyone',
 }
 
 
@@ -99,16 +101,31 @@ def allowed(name: str, is_admin: bool, is_manager: bool):
     return is_admin or level == 'anyone' or (level == 'manager' and is_manager)
 
 
+LEVEL_LABELS = {'admin': 'ADMIN ONLY', 'manager': 'registered players not banned from game management, and admins',
+                'anyone': 'everyone'}
+
+
 def toolsFor(is_admin: bool, is_manager: bool):
-    return [t for t in TOOLS if allowed(t['name'], is_admin, is_manager)]
+    '''All tools, each labelled with who may use it and whether this user may, so the model knows what exists
+    and can tell a user that something is admin only (instead of claiming it's impossible).
+    This is only information for the model: planActions is what refuses calls the user may not make.'''
+    tools = []
+    for tool in TOOLS:
+        tool = dict(tool)
+        ok = allowed(tool['name'], is_admin, is_manager)
+        tool['description'] += (f" [Who: {LEVEL_LABELS[PERMISSIONS.get(tool['name'], 'admin')]}."
+                                f" {'This user MAY use it.' if ok else 'This user may NOT use it: call reply instead.'}]")
+        tools.append(tool)
+    return tools
 
 
 SYSTEM_PROMPT = '''You operate a Discord bot that runs Dota 2 inhouse games (5v5, teams Radiant and Dire).
 Translate the user's request into calls to the provided functions, in the order they should happen.
 Rules:
-- The provided functions are exactly what this user is allowed to do. If they ask for something else that the bot
-  can do (e.g. a non-admin asking to add/move players, change a winner or ban someone), call reply and tell them,
-  sarcastically, that it's admin only, and mention the command an admin would use. Never try to work around this.
+- Each function says who may use it and whether this user may. Only call functions this user may use.
+  If they ask for something the bot can do but they aren't allowed to (e.g. a non-admin asking to add/move players,
+  change a winner or ban someone), don't say it's impossible: call reply and tell them, sarcastically, that it's
+  admin only (or registered players only), and name the command an admin would use. Never try to work around this.
 - Pass player names exactly as the user wrote them. Never invent names, IDs or game IDs.
 - If no game ID is mentioned, leave game_id out; it then means the current active game.
 - For questions (e.g. "how do I unlock perks?"), call reply. Base the answer on the bot reference below
@@ -146,6 +163,9 @@ async def askGemini(text: str, api_key: str, model: str = DEFAULT_MODEL, timeout
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
             async with session.post(API_URL.format(model=model), json=body, headers=headers) as response:
                 data = await response.json(content_type=None)
+                if response.status == 429:
+                    raise AiError("Inhousebot has used up its free AI quota for now. Try again in a minute "
+                                  "(or tomorrow, if you lot burned the whole day's worth).")
                 if response.status != 200:
                     message = (data or {}).get('error', {}).get('message', '') if isinstance(data, dict) else ''
                     raise AiError(f"Gemini API error {response.status}: {message[:300]}")
@@ -249,8 +269,9 @@ def planActions(calls: list, games, users, is_admin: bool = False, is_manager: b
     for call in calls:
         if not allowed(call.get('name'), is_admin, is_manager):
             level = PERMISSIONS.get(call.get('name'), 'admin')
-            errors.append(f"{call.get('name')}: " + ("admins only" if level == 'admin' else
-                          "only registered players who aren't banned from game management"))
+            errors.append(f"{call.get('name', '?').replace('_', ' ')}: " + (
+                "that's admin only, ask an admin" if level == 'admin' else
+                "only registered players who aren't banned from game management can do that"))
             continue
         try:
             actions.append(_planOne(call['name'], call['args'], games, users, state))
@@ -281,7 +302,9 @@ def _planOne(name, args, games, users, state):
             raise PlanError(f"Already in {_label(game)}: {', '.join(already)}")
         if len(game['teams'][team]) + len(players) > 5:
             raise PlanError(f"{team.capitalize()} has {len(game['teams'][team])}/5 players, can't add {len(players)} more")
-        return Action(name, f"Add {', '.join(_who(p) for p in players)} to **{team.capitalize()}** in {_label(game)}",
+        settles = game != games.getGame() and (game['winner'] or 'none').lower() != 'none'
+        return Action(name, f"Add {', '.join(_who(p) for p in players)} to **{team.capitalize()}** in {_label(game)}"
+                            f"{' (the game is finished, so their win/loss, MMR and points are applied)' if settles else ''}",
                       True, game_id=game['id'], team=team, player_ids=[p['id'] for p in players])
 
     if name in ('remove_players', 'move_players'):
@@ -345,6 +368,9 @@ def _planOne(name, args, games, users, state):
 
     if name == 'show_leaderboard':
         return Action(name, "Show the leaderboard", False)
+
+    if name == 'show_bans':
+        return Action(name, "Show banned users", False)
 
     if name == 'show_points_graph':
         players = _resolveAll(users, args['players'])
