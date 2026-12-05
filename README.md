@@ -43,9 +43,16 @@ Other than that, it works very similarly. Upon registration you get assigned a d
 
 This MMR value is used when computing the odds of the game. This inderectly implies that the odds are not based on skill, but only relative performance. It's up to you to identify the opportunities where it's completely wrong and place a massive bet, pushing you to the top of the scoreboard!
 
+### Ask the bot with /ai
+
+Can't remember a command? Just ask, in English or Swedish: `/ai how do perks work?`, `/ai what are the odds based on?`, `/ai show the leaderboard` or `/ai start a game called friday feed`. The bot knows every command and rule, and answers with all the respect you deserve. If you ask it to change something, it lists what it will do and waits for you to react ✅ first.
+
+It can only do what you could do yourself with the normal commands, so adding or moving players, changing winners and bans stay admin only. It runs on a free tier, so you get at most 5 requests per 20 seconds. Don't spam it, or it stops answering for everyone.
+
 ### List of commands
 
 *DHIL Commands*
+- **/ai**: Ask the bot anything, or tell it what to do in plain words
 - **/setname**: Change your display name in the DH Inhouse League
 - **/newgame**: Starts a new game in the *#games* channel
 - **/bet**: Bet your points on a team, use "all" to go all in

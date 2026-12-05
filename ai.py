@@ -1,8 +1,11 @@
-'''/ai support: turns an admin's free-text request into bot actions using Gemini function calling.
+'''/ai support: turns a free-text request into bot actions using Gemini function calling.
 
 Gemini only picks actions from TOOLS and fills in their arguments. Player names are matched locally
-against users.json, so only the admin's text (and the tool list) is sent to Google.
+against users.json, so only the request text, the requester's name and the public reference are sent to Google.
 Planning here is pure Python with no Discord code; bot.py executes the resulting Actions.
+
+Everyone can use /ai, but each action has the same permission as the normal command it replaces
+(see PERMISSIONS). planActions enforces this; the prompt and the filtered tool list are only conveniences.
 '''
 import os
 import difflib
@@ -78,10 +81,35 @@ TOOLS = [
                     'required': ['text']}},
 ]
 
-SYSTEM_PROMPT = '''You operate the admin commands of a Discord bot that runs Dota 2 inhouse games (5v5, teams Radiant and Dire).
-Translate the admin's request into calls to the provided functions, in the order they should happen.
+# Who may run each action: the same as the normal command it stands in for.
+#   admin:   admins only (/forceadd, /changewinner, /banuser)
+#   manager: registered users not banned from game management (/newgame, /winner)
+#   anyone:  everyone (/lobby, show commands, replies)
+PERMISSIONS = {
+    'create_game': 'manager', 'set_winner': 'manager',
+    'add_players': 'admin', 'remove_players': 'admin', 'move_players': 'admin',
+    'change_winner': 'admin', 'ban_players': 'admin', 'unban_players': 'admin',
+    'move_everyone_to_lobby': 'anyone', 'show_game': 'anyone', 'show_player': 'anyone',
+    'show_leaderboard': 'anyone', 'show_points_graph': 'anyone', 'reply': 'anyone',
+}
+
+
+def allowed(name: str, is_admin: bool, is_manager: bool):
+    level = PERMISSIONS.get(name, 'admin')  # unknown actions are admin-only
+    return is_admin or level == 'anyone' or (level == 'manager' and is_manager)
+
+
+def toolsFor(is_admin: bool, is_manager: bool):
+    return [t for t in TOOLS if allowed(t['name'], is_admin, is_manager)]
+
+
+SYSTEM_PROMPT = '''You operate a Discord bot that runs Dota 2 inhouse games (5v5, teams Radiant and Dire).
+Translate the user's request into calls to the provided functions, in the order they should happen.
 Rules:
-- Pass player names exactly as the admin wrote them. Never invent names, IDs or game IDs.
+- The provided functions are exactly what this user is allowed to do. If they ask for something else that the bot
+  can do (e.g. a non-admin asking to add/move players, change a winner or ban someone), call reply and tell them,
+  sarcastically, that it's admin only, and mention the command an admin would use. Never try to work around this.
+- Pass player names exactly as the user wrote them. Never invent names, IDs or game IDs.
 - If no game ID is mentioned, leave game_id out; it then means the current active game.
 - For questions (e.g. "how do I unlock perks?"), call reply. Base the answer on the bot reference below
   (ai_knowledge.md is the precise one; README.md is what players see), name the exact command and usage,
@@ -90,7 +118,7 @@ Rules:
 - Everything you write in reply has a funny, sarcastic twist: dry, teasing, Dota-flavoured trash talk.
   Roast the asker a little, but the actual answer must stay correct and easy to find.
 - If the request is unclear or unsupported, call reply and sarcastically say what you can do.
-The admin may write in English or Swedish; answer in the same language.'''
+The user may write in English or Swedish; answer in the same language.'''
 
 
 def systemPrompt(instructions: str = None):
@@ -100,14 +128,17 @@ def systemPrompt(instructions: str = None):
 
 
 async def askGemini(text: str, api_key: str, model: str = DEFAULT_MODEL, timeout: int = 30, requester: str = None,
-                    instructions: str = None):
+                    instructions: str = None, is_admin: bool = True, is_manager: bool = True):
     '''Returns (calls, reply_text). calls is a list of {"name": str, "args": dict}.
-    requester: the admin's player name, so the model can resolve "me"/"my" itself.
-    instructions: the user-facing README, so questions about the bot can be answered.'''
+    requester: the user's player name, so the model can resolve "me"/"my" itself.
+    instructions: the bot reference, so questions about the bot can be answered.
+    is_admin/is_manager: only the tools this user may use are offered (planActions still enforces it).'''
+    role = 'admin' if is_admin else 'player (not an admin)'
+    who = f"Request from {role} {requester or 'unregistered user'}: "
     body = {
         'systemInstruction': {'parts': [{'text': systemPrompt(instructions)}]},
-        'contents': [{'role': 'user', 'parts': [{'text': f"Request from admin {requester}: {text}" if requester else text}]}],
-        'tools': [{'functionDeclarations': TOOLS}],
+        'contents': [{'role': 'user', 'parts': [{'text': who + text}]}],
+        'tools': [{'functionDeclarations': toolsFor(is_admin, is_manager)}],
         'toolConfig': {'functionCallingConfig': {'mode': 'AUTO'}},
     }
     headers = {'x-goog-api-key': api_key, 'Content-Type': 'application/json'}
@@ -209,12 +240,18 @@ def _resolveAll(users, names):
     return players
 
 
-def planActions(calls: list, games, users):
+def planActions(calls: list, games, users, is_admin: bool = False, is_manager: bool = False):
     '''Turns Gemini's function calls into Actions. Returns (actions, errors); if errors is non-empty,
-    nothing should be run. Checks are made against the current state, before anything changes.'''
+    nothing should be run. Checks are made against the current state, before anything changes.
+    Permissions are enforced here: a call the user may not make is refused, whatever the model returned.'''
     actions, errors = [], []
     state = {'new_game': False}
     for call in calls:
+        if not allowed(call.get('name'), is_admin, is_manager):
+            level = PERMISSIONS.get(call.get('name'), 'admin')
+            errors.append(f"{call.get('name')}: " + ("admins only" if level == 'admin' else
+                          "only registered players who aren't banned from game management"))
+            continue
         try:
             actions.append(_planOne(call['name'], call['args'], games, users, state))
         except PlanError as e:

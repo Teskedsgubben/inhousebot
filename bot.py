@@ -3,6 +3,7 @@ import discord
 import random
 import asyncio
 import math
+import time
 from users import userTable
 from games import gameManager
 from discord.ext import commands
@@ -726,19 +727,31 @@ async def updateGameMessage(ctx: commands.Context):
 
 ### AI COMMAND ###
 CONFIRM, CANCEL = '✅', '❌'
+AI_RATE_LIMIT, AI_RATE_WINDOW = 5, 20  # max /ai requests per rolling window (s) per non-admin user, to spare the free tier
+ai_recent = {}  # user id -> monotonic times of their recent /ai requests
 
 @bot.command(name='ai')
 async def aiCommand(ctx: commands.Context):
-    '''Admin only. Free-text request -> Gemini picks actions -> admin confirms with a reaction -> bot runs them.'''
+    '''Free-text request -> Gemini picks actions -> the requester confirms with a reaction -> bot runs them.
+    Everyone can use it; each action needs the same rights as its normal command (enforced in ai.planActions).'''
     if not await verifyCorrectChannel(ctx.message.channel):
         return
-    if ctx.message.author.id not in config['admins'].values():
-        await ctx.message.channel.send("The ai command can only be used by admins")
-        return
+    author = ctx.message.author.id
+    is_admin = author in config['admins'].values()
+    is_manager = users.isUser(author) and not users.isBanned(author, 'game_mgmt')
     text = ctx.message.content[len(ctx.prefix + ctx.invoked_with):].strip()
     if not text:
-        await ctx.message.channel.send("Usage: `/ai what you want done`, e.g. `/ai add alrik and eddie to radiant`")
+        await ctx.message.channel.send("Usage: `/ai what you want`, e.g. `/ai how do perks work?` or `/ai show the leaderboard`")
         return
+    if not is_admin:
+        now = time.monotonic()
+        recent = [t for t in ai_recent.get(author, []) if now - t < AI_RATE_WINDOW]
+        if len(recent) >= AI_RATE_LIMIT:
+            wait = AI_RATE_WINDOW - (now - recent[0])
+            await ctx.message.channel.send(f"Easy there, the AI is on a free tier. Try again in {int(wait)+1} s.")
+            ai_recent[author] = recent
+            return
+        ai_recent[author] = recent + [now]
     ai_env = ai.loadEnv(path+'.env')  # read per call, so key changes need no restart
     api_key = ai_env.get('GEMINI_API_KEY')
     if not api_key:
@@ -757,8 +770,8 @@ async def aiCommand(ctx: commands.Context):
     try:
         async with ctx.typing():
             calls, reply = await ai.askGemini(text, api_key, ai_env.get('GEMINI_MODEL', ai.DEFAULT_MODEL),
-                                              requester=users.getName(ctx.message.author.id),
-                                              instructions=instructions)
+                                              requester=users.getName(author), instructions=instructions,
+                                              is_admin=is_admin, is_manager=is_manager)
     except ai.AiError as e:
         await ctx.message.channel.send(str(e))
         return
@@ -766,7 +779,7 @@ async def aiCommand(ctx: commands.Context):
         await ctx.message.channel.send(reply or "Sorry, I didn't understand that.")
         return
 
-    actions, errors = ai.planActions(calls, games, users)
+    actions, errors = ai.planActions(calls, games, users, is_admin=is_admin, is_manager=is_manager)
     if errors:
         await ctx.message.channel.send("Nothing was done:\n" + '\n'.join(f"- {e}" for e in errors))
         return

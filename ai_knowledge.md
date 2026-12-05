@@ -73,8 +73,8 @@ Commands are text messages starting with `/`. Unless stated otherwise they only 
 - `/retroadd -user <id> -team <team> -game <id>`: an old version of forceadd, currently broken. Use /forceadd.
 - `/banish -a|-r <x>`: a joke command with no real effect.
 
-## /ai (admin only)
-`/ai <free text>` in English or Swedish. It can:
+## /ai (everyone)
+`/ai <free text>` in English or Swedish, in #commands. Non-admins can send at most 5 requests per 20 seconds, because it runs on a free tier. It can:
 - create a game;
 - add, remove or move players (by name);
 - set or change a winner;
@@ -83,4 +83,9 @@ Commands are text messages starting with `/`. Unless stated otherwise they only 
 - show a game, a player, the leaderboard or a points graph;
 - answer questions about the bot.
 
-Anything that changes something is listed first and only runs after the admin reacts ✅ within 60 seconds.
+Each action has the same rights as the normal command:
+- Everyone can ask questions, show things and move everyone to Lobby.
+- Registered players who aren't banned can also create a game and set the winner.
+- Only admins can add, remove or move players, change a winner, or ban and unban.
+
+Anything that changes something is listed first, and only runs after the person who asked reacts ✅ within 60 seconds.

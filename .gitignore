@@ -9,3 +9,5 @@ inhouse.db.bak
 *.db-journal
 *.json.tmp
 .env
+dummy.json
+pointsdata.json
