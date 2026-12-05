@@ -8,3 +8,4 @@ inhouse.db
 inhouse.db.bak
 *.db-journal
 *.json.tmp
+.env
