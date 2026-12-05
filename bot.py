@@ -51,7 +51,7 @@ async def rollAll(ctx: commands.Context):
         number = random.randint(0,100)
         rollers.append({"Name": member.name, "Number": number})
     if not rollers:
-        ctx.message.channel.send("No users in Lobby")
+        await ctx.message.channel.send("No users in Lobby")
         return
     rollers.sort(key = lambda member : member["Number"], reverse=True)
     text = [f"{'{0:<20}'.format(roller['Name'][:20])} rolled {roller['Number']}" for roller in rollers]
@@ -143,7 +143,7 @@ async def makeMatch(ctx: commands.Context):
         return
     delete_delay = 12        
     if ctx.message.channel.id == channels["Games"]:
-        ctx.message.delete(delay=delete_delay)
+        await ctx.message.delete(delay=delete_delay)
 
     if not users.isUser(ctx.message.author.id):
         error_text = "Only registered users can start games. See *#instructions* for details."
@@ -153,7 +153,7 @@ async def makeMatch(ctx: commands.Context):
             await ctx.message.channel.send(error_text)
         return
 
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if len(args) > 1:
         name = ' '.join(args[1:])
     else:
@@ -201,7 +201,7 @@ async def tipUser(ctx: commands.Context):
         await ctx.message.channel.send("User not registered")
         return
 
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if len(args) < 3:
         await ctx.message.channel.send("Too few arguments. Usage: /tip XXX username")
         return
@@ -231,7 +231,7 @@ async def placeBet(ctx: commands.Context):
         await ctx.message.channel.send("No active game found")
         return
 
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if len(args) == 1:
         await ctx.message.channel.send(f"Usage: /bet XXX team")
         return
@@ -281,7 +281,7 @@ async def setWinner(ctx: commands.Context):
     if not games.getGame():
         await ctx.message.channel.send("No active game found")
         return
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if len(args) < 2:
         await ctx.message.channel.send(f"Too few arguments. Usage: `/winner radiant/dire/none optional comment`")
         return
@@ -332,6 +332,8 @@ async def on_voice_state_update(member: discord.member.Member, before: discord.V
     
     
     cache_message = discord.utils.get(bot.cached_messages, id=game_message.id)
+    if cache_message is None:  # dropped from the message cache (busy server): fetch it
+        cache_message = await game_message.channel.fetch_message(game_message.id)
     for reaction in [r for r in cache_message.reactions if 'Observer' in str(r.emoji)]:
         async for user in reaction.users():
             if user.id == member.id:
@@ -418,7 +420,7 @@ def limitSplit(message, limit=2000):
 async def displayStats(ctx: commands.Context):
     if not await verifyCorrectChannel(ctx.message.channel, user=ctx.message.author.id):
         return
-    args = ctx.message.content.split(' ')[1:]
+    args = ctx.message.content.split()[1:]
     message = games.showUserStats(ctx.message.author.id, args)
     for submessage in limitSplit(message):
         await ctx.message.channel.send(submessage)
@@ -428,10 +430,14 @@ async def displayStats(ctx: commands.Context):
 async def displayPointsGraph(ctx: commands.Context):
     if not await verifyCorrectChannel(ctx.message.channel, user=ctx.message.author.id):
         return
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     players = [ctx.message.author.id]
     if len(args)>1:
-        other_players = json.loads(' '.join(args[1:]))
+        try:
+            other_players = json.loads(' '.join(args[1:]))
+        except json.JSONDecodeError:
+            await ctx.message.channel.send('Usage: `/pointsgraph` or `/pointsgraph ["name1","name2"]`')
+            return
         if type(other_players) == list:
             other_players = filter(lambda user: user is not None, [users.getUserFromName(p) for p in other_players])
             players += [p['id'] for p in other_players]
@@ -443,7 +449,7 @@ async def displayScoreboard(ctx: commands.Context):
     if not await verifyCorrectChannel(ctx.message.channel):
         return
     full = False
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if len(args) > 1:
         if args[1] == '-full':
             full = True
@@ -461,10 +467,10 @@ async def renameUser(ctx: commands.Context):
     if not await verifyCorrectChannel(ctx.message.channel, user=ctx.message.author.id):
         return
 
-    if ' ' not in ctx.message.content:
+    name = ' '.join(ctx.message.content.split()[1:])
+    if not name:
         await ctx.message.channel.send("Usage: `/setname _yourname_`")
         return
-    name = ' '.join(ctx.message.content.split(' ')[1:])
     await ctx.message.channel.send(users.setName(ctx.message.author.id, name))
 
 
@@ -482,7 +488,7 @@ async def showPerks(ctx: commands.Context):
 async def addPerk(ctx: commands.Context):
     if not await verifyCorrectChannel(ctx.message.channel):
         return
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if len(args) != 2:
         quant = "few" if len(args) < 2 else "many"
         await ctx.message.channel.send(f"Too {quant} arguments. Usage: `/buyperk perk_name`")
@@ -495,7 +501,7 @@ async def banUser(ctx: commands.Context):
     if ctx.message.author.id not in config['admins'].values():
         await ctx.message.channel.send("The banuser command can only be used by admins, respect authority")
         return
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if len(args) < 3:
         await ctx.message.channel.send(f"Usage /ban type discord_id")
         return
@@ -505,11 +511,11 @@ async def banUser(ctx: commands.Context):
     await ctx.message.channel.send(users.banUser(int(args[2]), args[1]))
 
 @bot.command(name='unbanuser')
-async def banUser(ctx: commands.Context):
+async def unbanUser(ctx: commands.Context):
     if ctx.message.author.id not in config['admins'].values():
         await ctx.message.channel.send("The unbanuser command can only be used by admins, respect authority")
         return
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if len(args) < 3:
         await ctx.message.channel.send(f"Usage /unban type discord_id")
         return
@@ -525,7 +531,7 @@ async def banishUser(ctx: commands.Context):
     if ctx.message.author.id not in config['admins'].values():
         await ctx.message.channel.send("The banish command can only be used by admins, respect authority")
         return
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if '-r' in args:
         if args[2] in banished_users:
             banished_users.remove(args[2])
@@ -552,7 +558,7 @@ async def purgeChannel(ctx: commands.Context):
     if ctx.message.author.id not in config['admins'].values():
         await ctx.message.channel.send("The purge command can only be used by admins")
         return
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if len(args) != 3:
         await ctx.message.channel.send("Incorrect usage")
         return
@@ -568,7 +574,7 @@ async def retroAddUser(ctx: commands.Context):
     if ctx.message.author.id not in config['admins'].values():
         await ctx.message.channel.send("retroadd is currently admin only")
         return
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     user_flag = '-user'
     team_flag = '-team'
     game_flag = '-game'
@@ -582,6 +588,10 @@ async def retroAddUser(ctx: commands.Context):
     user_id = args[args.index(user_flag)+1]
     team_id = args[args.index(team_flag)+1].lower()
     game_id = args[args.index(game_flag)+1]
+    if not user_id.isnumeric() or not game_id.isnumeric():
+        await ctx.message.channel.send(f"User and game must be numeric ids")
+        return
+    user_id, game_id = int(user_id), int(game_id)
     if not users.isUser(user_id):
         await ctx.message.channel.send(f"Invalid player")
         return
@@ -610,7 +620,7 @@ async def forceAddUser(ctx: commands.Context):
         return
     
 
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if len(args) < 4:
         await ctx.message.channel.send("Usage: /forceadd game_id team [\"player1_id\",\"player2_id\"]")
         return
@@ -662,7 +672,7 @@ async def changeWinner(ctx: commands.Context):
         await ctx.message.channel.send("changewinner is only available to admins")
         return
     
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if len(args) != 3:
         quant = "few" if len(args) < 3 else "many"
         await ctx.message.channel.send(f"Too {quant} arguments. Usage: `/changewinner game_id team`")
@@ -702,7 +712,7 @@ async def updateGameMessage(ctx: commands.Context):
         await ctx.message.channel.send("updategame is only available to admins")
         return
     
-    args = ctx.message.content.split(' ')
+    args = ctx.message.content.split()
     if len(args) != 2:
         quant = "few" if len(args) < 2 else "many"
         await ctx.message.channel.send(f"Too {quant} arguments. Usage: `/updategame game_id`")

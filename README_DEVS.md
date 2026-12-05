@@ -10,34 +10,19 @@ Choose the venv python executable from the menu.
 
 Install dependencies in the venv:
 
-- `discord.py`
-- `dota2` 
+`botvenv/bin/python -m pip install -r requirements.txt`
 
-This would look something like
+Secrets (not in git): `creds.json` with `{"token": "..."}` for Discord, and `.env` with `GEMINI_API_KEY=...` for `/ai`.
 
-`home/user/inhousebot/bin/python -m pip install {dependecy}`
-
-You can now start the bot by running bot.py and can use `Ctrl + C` to end it. To leave the bot running after the session, see Start the bot. This must be used on a server that is always on.
+You can now start the bot by running bot.py and can use `Ctrl + C` to end it. On the Pi, use the service instead (see below).
 
 ## Managing the bot
 
-### Start the bot
+On the Pi the bot runs as the systemd service `inhousebot` (starts at boot, restarts on crashes).
 
-Run the script in the directory by
+- Restart after code changes: `sudo systemctl restart inhousebot`. Check #games first: an open game is lost on restart.
+- Status: `systemctl status inhousebot`
+- Stop / start: `sudo systemctl stop inhousebot` / `sudo systemctl start inhousebot`
+- Logs: `journalctl -u inhousebot` (errors) and `botlog.log` (prints)
 
-`./inhousebot.sh &`
-
-You may need to press *Enter* again to return to the terminal.
-
-### Kill the bot
-List all ongoing python processes by
-
-`ps -e | grep python`
-
-Output should look like
-
-`38362 pts/4    00:00:00 python`
-
-Kill the ongoing process with
-
-`sudo kill 38362`
+Don't start it by hand with `./inhousebot.sh &` or kill it with `kill`: the script runs `pkill python`, and systemd may then start a second copy.

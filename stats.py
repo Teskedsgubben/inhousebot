@@ -26,7 +26,7 @@ def stats(games, user1, user2):
         'lossEnemy': 0,
         'winRateEnemy':0,
     }
-    for game in games.getAllGames():
+    for game in games.getCompletedGames():  # games with winner None are neither wins nor losses
         radiant = game['teams']['radiant']
         dire = game['teams']['dire']
         players = radiant + dire

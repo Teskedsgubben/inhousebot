@@ -4,17 +4,6 @@ import datetime
 from emojis import emojis
 from ledger import newGroupId
 
-medals = {
-    'herald': '<:Herald:843856608353845269>',
-    'guardian': '<:Guardian:843856608831995964>',
-    'crusader': '<:Crusader:843856608471941173>',
-    'archon': '<:Archon:843856608815087626>',
-    'legend': '<:Legend:843856608785858601>',
-    'ancient': '<:Ancient:843856608882589747>',
-    'divine': '<:Divine:843856608609828865>',
-    'immortal': '<:Immortal:843856609477787719>'
-}
-
 class userTable:
     def __init__(self, filename: str = None, game_manager = None, ledger = None):
         '''ledger: a ledger.Ledger. It is the source of truth for points; user['points'] is a cached copy.'''
@@ -122,14 +111,6 @@ class userTable:
             return 0
         return user['points'] - include_bets*self.game_manager.getTotalBetValue(discord_id)
 
-    def getUserByCustomId(self, id_type: str, id):
-        if not self.checkValidType(id_type):
-            return None
-        user = [user for user in self.user_list if id in user["other_ids"][id_type]]
-        if not user:
-            return None
-        return user[0]
-    
     def getUserByName(self, name: str, return_only_id: bool = False):
         user = [user for user in self.user_list if name == user['name']]
         if not user:
@@ -167,27 +148,14 @@ class userTable:
     
     # └ ┌ ┘ ┐ │ ─ ├ ┤ ┴ ┬ ┼
     # ╚ ╔ ╝ ╗ ║ ═ ╠ ╣ ╩ ╦ ╬ 
-    def showAllUsers(self, sort_by: str = 'name'):
+    def showAllUsers(self):
         message = f"```┌{20*'─'}─┬─{6*'─'}─┬─{5*'─'}─┬─{4*'─'}─┬─{5*'─'}┐\n"
         message += f"│{'{0:<20}'.format('Name')} │ {'{0:^6}'.format('Points')} │ {'{0:^5}'.format('Games')} │ {'{0:^4}'.format('WR')} │ {'{0:^5}'.format('MMR')}│\n"
         message += f"├{20*'─'}─┼─{6*'─'}─┼─{5*'─'}─┼─{4*'─'}─┼─{5*'─'}┤\n"
         user_list = list(self.user_list)
         
         # "id": None, "name": None, "joined": None, "points": 100, "mmr": 3000, "stats": {"wins": 0, "losses": 0}
-        if sort_by.lower() == 'name':
-            user_list.sort(key = lambda u : u['name'].lower())
-        elif sort_by.lower() == 'mmr':
-            user_list.sort(key = lambda u : u['mmr'], reverse=True)
-        elif sort_by.lower() == 'games':
-            user_list.sort(key = lambda u : u['wins']+u['losses'], reverse=True)
-        elif sort_by.lower() == 'wins':
-            user_list.sort(key = lambda u : u['wins'], reverse=True)
-        elif sort_by.lower() == 'losses':
-            user_list.sort(key = lambda u : u['losses'], reverse=True)
-        elif sort_by.lower() == 'wr':
-            user_list.sort(key = lambda u : u['wins']/(u['wins']+u['losses']), reverse=True)
-        else:
-            user_list.sort(key = lambda u : u['name'].lower())
+        user_list.sort(key = lambda u : u['name'].lower())
 
         for user in user_list:
             w = user['stats']['wins']

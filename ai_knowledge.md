@@ -70,7 +70,7 @@ Commands are text messages starting with `/`. Unless stated otherwise they only 
 - `/updategame <game_id>`: re-renders a game's message in #games.
 - `/banuser game_mgmt <discord_id>` and `/unbanuser game_mgmt <discord_id>`: ban or unban someone from /newgame and /winner.
 - `/purge -f <this-channel-name>`: deletes the messages in the current channel.
-- `/retroadd -user <id> -team <team> -game <id>`: an old version of forceadd, currently broken. Use /forceadd.
+- `/retroadd -user <discord_id> -team <radiant|dire> -game <game_id>`: adds one player to a game, like /forceadd.
 - `/banish -a|-r <x>`: a joke command with no real effect.
 
 ## /ai (everyone)
