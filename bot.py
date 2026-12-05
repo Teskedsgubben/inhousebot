@@ -745,10 +745,20 @@ async def aiCommand(ctx: commands.Context):
         await ctx.message.channel.send("No GEMINI_API_KEY found in .env")
         return
 
+    instructions = ''
+    for filename in ('ai_knowledge.md', 'README.md'):  # read per call, like .env, so edits need no restart
+        try:
+            with open(path+filename) as f:
+                instructions += f"\n\n===== {filename} =====\n" + f.read()
+        except OSError:
+            pass
+    instructions += "\n\n# Perks (buy with /buyperk <name>, list with /showperks)\n" + '\n'.join(
+        f"- {name}: {perk['cost']} points. {perk['desc']}" for name, perk in users.getAllPerks().items())
     try:
         async with ctx.typing():
             calls, reply = await ai.askGemini(text, api_key, ai_env.get('GEMINI_MODEL', ai.DEFAULT_MODEL),
-                                              requester=users.getName(ctx.message.author.id))
+                                              requester=users.getName(ctx.message.author.id),
+                                              instructions=instructions)
     except ai.AiError as e:
         await ctx.message.channel.send(str(e))
         return
@@ -857,6 +867,9 @@ async def runAiAction(ctx: commands.Context, action):
         plotter.createPointsGraph(users, p['player_ids'], path+'plot.png')
         await ctx.channel.send(file=discord.File(path+'plot.png'))
         return ''
+
+    if action.kind == 'reply':
+        return p['text']
 
     return f"Unknown action {action.kind}"
 

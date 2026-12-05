@@ -72,6 +72,10 @@ TOOLS = [
     {'name': 'show_leaderboard', 'description': 'Show the full points leaderboard.'},
     {'name': 'show_points_graph', 'description': "Plot one or more players' points over time in one graph.",
      'parameters': {'type': 'object', 'properties': {'players': _players()}, 'required': ['players']}},
+    {'name': 'reply', 'description': 'Answer in the chat with text: questions about how the bot, its commands, betting, '
+                                     'points, perks or MMR work, or anything that needs no other action.',
+     'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': 'The answer'}},
+                    'required': ['text']}},
 ]
 
 SYSTEM_PROMPT = '''You operate the admin commands of a Discord bot that runs Dota 2 inhouse games (5v5, teams Radiant and Dire).
@@ -79,16 +83,29 @@ Translate the admin's request into calls to the provided functions, in the order
 Rules:
 - Pass player names exactly as the admin wrote them. Never invent names, IDs or game IDs.
 - If no game ID is mentioned, leave game_id out; it then means the current active game.
-- If the request is unclear, unsupported, or not about these functions, do not call anything and
-  reply with one short sentence saying what you can do.
-The admin may write in English or Swedish.'''
+- For questions (e.g. "how do I unlock perks?"), call reply. Base the answer on the bot reference below
+  (ai_knowledge.md is the precise one; README.md is what players see), name the exact command and usage,
+  and keep it short (a few sentences, a short list if needed). You may do the maths for odds or payouts.
+  If the reference doesn't cover it, say so rather than making something up.
+- Everything you write in reply has a funny, sarcastic twist: dry, teasing, Dota-flavoured trash talk.
+  Roast the asker a little, but the actual answer must stay correct and easy to find.
+- If the request is unclear or unsupported, call reply and sarcastically say what you can do.
+The admin may write in English or Swedish; answer in the same language.'''
 
 
-async def askGemini(text: str, api_key: str, model: str = DEFAULT_MODEL, timeout: int = 30, requester: str = None):
+def systemPrompt(instructions: str = None):
+    if not instructions:
+        return SYSTEM_PROMPT
+    return f"{SYSTEM_PROMPT}\n\nBot reference:{instructions}"
+
+
+async def askGemini(text: str, api_key: str, model: str = DEFAULT_MODEL, timeout: int = 30, requester: str = None,
+                    instructions: str = None):
     '''Returns (calls, reply_text). calls is a list of {"name": str, "args": dict}.
-    requester: the admin's player name, so the model can resolve "me"/"my" itself.'''
+    requester: the admin's player name, so the model can resolve "me"/"my" itself.
+    instructions: the user-facing README, so questions about the bot can be answered.'''
     body = {
-        'systemInstruction': {'parts': [{'text': SYSTEM_PROMPT}]},
+        'systemInstruction': {'parts': [{'text': systemPrompt(instructions)}]},
         'contents': [{'role': 'user', 'parts': [{'text': f"Request from admin {requester}: {text}" if requester else text}]}],
         'tools': [{'functionDeclarations': TOOLS}],
         'toolConfig': {'functionCallingConfig': {'mode': 'AUTO'}},
@@ -296,5 +313,11 @@ def _planOne(name, args, games, users, state):
         players = _resolveAll(users, args['players'])
         return Action(name, f"Show points graph for {', '.join(_who(p) for p in players)}", False,
                       player_ids=[p['id'] for p in players])
+
+    if name == 'reply':
+        text = (args.get('text') or '').strip()
+        if not text:
+            raise PlanError("Empty reply")
+        return Action(name, "Reply in chat", False, text=text)
 
     raise PlanError("Unknown action")
