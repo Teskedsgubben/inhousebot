@@ -3790,10 +3790,15 @@ INSERT INTO "points_ledger" VALUES(7464,'2026-12-13T00:09:04',224608707231744000
 INSERT INTO "points_ledger" VALUES(7465,'2026-12-13T00:09:04',291610583210393604,50,'game_payout',563,NULL,NULL,'live',NULL);
 INSERT INTO "points_ledger" VALUES(7466,'2026-12-13T00:09:04',541272368501489706,50,'game_payout',563,NULL,NULL,'live',NULL);
 INSERT INTO "points_ledger" VALUES(7467,'2026-12-13T00:09:04',745658689091797033,50,'game_payout',563,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7468,'2026-12-13T01:11:57',103873428582338560,50,'game_payout',564,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7469,'2026-12-13T01:11:57',199856177431969792,70,'game_payout',564,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7470,'2026-12-13T01:11:57',223820519537901568,50,'game_payout',564,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7471,'2026-12-13T01:11:57',745658689091797033,50,'game_payout',564,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7472,'2026-12-13T01:11:57',764579358605836298,50,'game_payout',564,NULL,NULL,'live',NULL);
 CREATE TABLE schema_version (version INTEGER NOT NULL);
 INSERT INTO "schema_version" VALUES(1);
 CREATE INDEX idx_ledger_user ON points_ledger(user_id, ts);
 CREATE INDEX idx_ledger_game ON points_ledger(game_id);
 DELETE FROM "sqlite_sequence";
-INSERT INTO "sqlite_sequence" VALUES('points_ledger',7467);
+INSERT INTO "sqlite_sequence" VALUES('points_ledger',7472);
 COMMIT;
