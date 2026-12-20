@@ -1,4 +1,14 @@
 BEGIN TRANSACTION;
+CREATE TABLE ai_history (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts           TEXT    NOT NULL,
+    requester_id INTEGER NOT NULL,
+    request      TEXT    NOT NULL,   -- the /ai text, or the typed /undo
+    steps        TEXT    NOT NULL,   -- JSON: [{line, description, status, inverse}]
+    status       TEXT    NOT NULL CHECK (status IN ('done', 'partial')),
+    undoes       INTEGER,            -- the entry this one undid
+    reverted_by  INTEGER             -- the entry that undid this one
+);
 CREATE TABLE points_ledger (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     ts        TEXT    NOT NULL,
@@ -3795,10 +3805,22 @@ INSERT INTO "points_ledger" VALUES(7469,'2026-12-13T01:11:57',199856177431969792
 INSERT INTO "points_ledger" VALUES(7470,'2026-12-13T01:11:57',223820519537901568,50,'game_payout',564,NULL,NULL,'live',NULL);
 INSERT INTO "points_ledger" VALUES(7471,'2026-12-13T01:11:57',745658689091797033,50,'game_payout',564,NULL,NULL,'live',NULL);
 INSERT INTO "points_ledger" VALUES(7472,'2026-12-13T01:11:57',764579358605836298,50,'game_payout',564,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7473,'2026-12-19T22:38:20',171321137551114240,50,'game_payout',565,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7474,'2026-12-19T22:38:20',199856177431969792,70,'game_payout',565,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7475,'2026-12-19T22:38:20',266654734633533440,50,'game_payout',565,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7476,'2026-12-19T22:38:20',278980793139724288,70,'game_payout',565,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7477,'2026-12-19T22:38:20',473549874294554664,50,'game_payout',565,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7478,'2026-12-19T23:43:28',147347292616261632,50,'game_payout',566,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7479,'2026-12-19T23:43:28',199856177431969792,70,'game_payout',566,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7480,'2026-12-19T23:43:28',224608707231744000,50,'game_payout',566,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7481,'2026-12-19T23:43:28',266654734633533440,10,'game_payout',566,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7482,'2026-12-19T23:43:28',278980793139724288,10,'game_payout',566,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7483,'2026-12-19T23:43:28',541565507476652032,50,'game_payout',566,NULL,NULL,'live',NULL);
+INSERT INTO "points_ledger" VALUES(7484,'2026-12-19T23:43:28',745658689091797033,50,'game_payout',566,NULL,NULL,'live',NULL);
 CREATE TABLE schema_version (version INTEGER NOT NULL);
 INSERT INTO "schema_version" VALUES(1);
 CREATE INDEX idx_ledger_user ON points_ledger(user_id, ts);
 CREATE INDEX idx_ledger_game ON points_ledger(game_id);
 DELETE FROM "sqlite_sequence";
-INSERT INTO "sqlite_sequence" VALUES('points_ledger',7472);
+INSERT INTO "sqlite_sequence" VALUES('points_ledger',7484);
 COMMIT;
